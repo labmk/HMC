@@ -222,7 +222,7 @@ def test_hmc_parity(host):
     assert hmcontract.menu_children_errors(body, "apps/hmc") == []
     cat = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
     leaf = lambda doc, base: {n["id"][len(base) + 1:] for n in nodes(doc["children"])}
-    assert leaf(body, "apps/hmc") == leaf(cat, "apps/catalogue/hmdemo")
+    assert leaf(body, "apps/hmc") == leaf(cat, "apps/catalogue/hmdemo") | {"deployment", "deployment/repository"}
     # HMC#472: what a catalogue app's status offers and HMC's does not is said among its facts
     status = lambda doc: next(n for n in nodes(doc["children"]) if n["id"].endswith("/status/facts"))
     assert [x["id"] for x in status(cat)["commands"]] == ["rollback", "stop", "restart"]

@@ -88,5 +88,12 @@ def test_hmc_update_waits_for_a_running_app_operation(admin, monkeypatch):
         assert not [c for c in a.calls if c[1] == "hmc_update"]
     finally:
         ops._release("hmtree")
+    r = admin.post("/_hmc/api/system/repository", headers=H(tok), json={"repository": "ghcr.io/x/hmc:v1"})
+    assert r.status_code == 400
+    r = admin.post("/_hmc/api/system/repository", headers=H(tok), json={"repository": "ghcr.io/x/hmc"})
+    assert r.status_code == 202 and a.calls[-1][1] == "hmc_update" and "ghcr.io/x/hmc" in str(a.calls[-1])
+    login(admin)
+    r = admin.post("/_hmc/admin/hmc/repository", data={"repository": "ghcr.io/x/hmc"})
+    assert r.status_code == 200 and "ghcr.io/x/hmc" in r.text
     r = admin.post("/_hmc/api/system/update", headers=H(tok), json={"tag": "v9990"})
     assert r.status_code == 202

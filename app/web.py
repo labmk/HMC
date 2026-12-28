@@ -1604,7 +1604,7 @@ def _hmc_facts(who: str) -> dict:
          "last_op": (f"{kind} {last.get('state', '').replace('_', ' ')}: {last.get('from')} -> {last.get('to')}"
                      if last.get("state") else "none"),
          "health": "/_hmc/version and /_hmc/healthz within 90 s, else the previous hmc.yaml comes back",
-         "why_deployment": "Limits are under Status. The image follows Update; the environment holds HMC's "
+         "why_deployment": "Limits are under Status. The version follows Update; the environment holds HMC's "
                            "secrets key and is hmc-install's, never shown here."}
     v.update({f"why_{k}": t for k, t in menu.HMC_WHY.items()})
     return {"values": v}
@@ -11391,6 +11391,40 @@ async def hmc_update(request: Request):
         con.close()
 
 
+async def _hmc_repository(con, who: str, repo) -> tuple[str, int]:
+    """HMC's own image from another repository, at the version it runs: the agent's update, so an
+    unhealthy one goes back on its own. Updates and the App Store follow it. ("", 202) or why not."""
+    repo = repo.strip() if isinstance(repo, str) else ""
+    if not REPO.match(repo):
+        return "the image repository is host/path, no tag", 400
+    if ops.running():
+        return _running_ops(), 409
+    tag = selfupdate.current_tag()
+    try:
+        await asyncio.to_thread(agent.call, who, "hmc_update", tag=tag, repo=repo, by=who)
+    except agent.Error as e:
+        return str(e), 502
+    db.audit(con, who, "hmc-repository", repo, tag)
+    return "", 202
+
+
+@app.post("/_hmc/admin/hmc/repository")
+async def hmc_repository_page(request: Request):
+    f = await _form(request)
+    con = _con()
+    try:
+        user, early = _page_user(request, con, admin=True)
+        if early:
+            return early
+        why, code = await _hmc_repository(con, user["handle"], f.get("repository"))
+        if why:
+            return _html(_system_page(con, user, error=i18n.t("ver.not_started", why=why)), 400 if code == 502 else code)
+        now = selfupdate.current_tag()
+        return _html(_system_page(con, user, flash=i18n.t("ver.started", tag=f"{f['repository'].strip()}:{now}", now=now)))
+    finally:
+        con.close()
+
+
 @app.post("/_hmc/admin/hmc/limits")
 async def hmc_limits_page(request: Request):
     f = await _form(request)
@@ -11885,6 +11919,25 @@ async def api_system_update(request: Request):
         except agent.Error as e:
             return JSONResponse({"error": f"HMC update not started: {e}"}, status_code=502)
         return JSONResponse({"tag": tag, "from": selfupdate.current_tag()}, status_code=202)
+    finally:
+        con.close()
+
+
+@app.post("/_hmc/api/system/repository")
+async def api_system_repository(request: Request):
+    body, early = await _json_body(request)
+    if early:
+        return early
+    con = _con()
+    try:
+        user, early = _routing_user(request, con, admin=True)
+        if early:
+            return early
+        why, code = await _hmc_repository(con, user["handle"], body.get("repository"))
+        if why:
+            return JSONResponse({"error": f"HMC update not started: {why}"}, status_code=code)
+        return JSONResponse({"tag": selfupdate.current_tag(), "repository": body["repository"].strip()},
+                            status_code=202)
     finally:
         con.close()
 

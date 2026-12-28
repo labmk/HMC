@@ -2,6 +2,11 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## HMC can move to another image repository (5.01.0)
+
+- HMC's own entry has **Image repository**: the same version from another address, with the way back if it is not healthy.
+- Updates of HMC and the App Store's HM apps then come from that address.
+
 ## HMCrunchy is not offered (5.00.6)
 
 - The App Store no longer offers HMCrunchy, which is not ready for production.

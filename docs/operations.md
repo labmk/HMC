@@ -128,6 +128,9 @@ The household picks a grade in System, Space, Solution size:
 
 Automatic updates take minor and patch releases of every app and HMC inside a time window, each
 opted out by a switch; a failed one is rolled back. HMC's own update goes through the agent.
+Images come from the repository each one names. To move HMC to another: add its address to the agent's
+Registries, then HMC's own entry, Image repository. The version stays; updates and the App Store's HM
+apps follow the new address. An app moves in its Deployment settings, then Update at the same version.
 A catalogue entry may name the newest release `line` a product is supported on: the install page
 preselects from it and no update above it is offered, while every listed version can be chosen.
 The catalogue's own tested versions follow what runs here ([development](development.md#the-catalogue)).

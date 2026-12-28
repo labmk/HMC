@@ -96,6 +96,15 @@ def test_update_refusals(env):
     assert "exactly one" in call("hmc_update", tag="v1220")["error"]
 
 
+def test_hmc_moves_to_another_repository_at_its_version(env):
+    cfg, drv, call, kube = env
+    for bad in ("ghcr.io/other/app", "ghcr.io/other/hmc:v1", 5):
+        assert "host/path/hmc" in call("hmc_update", tag="v1210", repo=bad)["error"]
+    assert "allowlist" in call("hmc_update", tag="v1210", repo="evil.example/x/hmc")["error"]
+    out = call("hmc_update", tag="v1210", repo="ghcr.io/other/hmc")
+    assert out["out"]["to"] == "ghcr.io/other/hmc:v1210" and out["out"]["from"] == OLD
+
+
 def test_a_stale_running_state_does_not_block(env):
     cfg, drv, call, _ = env
     A._put_state(cfg, {"state": "pulling"})
