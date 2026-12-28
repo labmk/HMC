@@ -1126,6 +1126,7 @@
   "ver.state.failed": "failed",
   "ver.not_listed": "Newer versions not listed: {why}.",
   "ver.update_hint": "The agent pulls it, pins it by digest, restarts HMC and puts this version back if the new one is not healthy in 90 s. Its own files follow once HMC is.",
+  "ver.repo_hint": "Where HMC and the App Store's HM apps come from, host/path without a tag. HMC restarts at the same version, and the previous image comes back if it is not healthy in 90 s. A new address must be in the agent's Registries first.",
   "ver.none_newer": "No newer version in the registry.",
   "ver.sub": "{v}, {n} newer",
   "ver.lim_no": "Limits not changed from here: {why}.",

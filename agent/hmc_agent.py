@@ -2871,6 +2871,10 @@ def v_hmc_update(cfg, allow, drv, req):
         raise Refused("no hmc.yaml: this HMC was not installed by hmc-install")
     _, image = _hmc_line(text)
     repo = image_repo(image)
+    if req.get("repo") is not None:         # HMC moves to another repository, its later updates come from there
+        repo = req["repo"]
+        if not isinstance(repo, str) or not IMAGE_REPO.match(repo) or repo.rsplit("/", 1)[-1] != "hmc":
+            raise Refused("repo: host/path/hmc, no tag")
     if repo.startswith("localhost/") or not any(repo.startswith(p) for p in allow["registries"]):
         raise Refused(f"{repo} is not under the registry allowlist")
     if _running(_update_state(cfg)):

@@ -100,6 +100,7 @@ COVERED = {
     "POST admin/recovery": ["GET system/recovery", "POST system/recovery"],
     "POST admin/cloudflare": ["GET system/cloudflare", "PUT system/cloudflare"],
     "POST admin/hmc/update": ["POST system/update"],
+    "POST admin/hmc/repository": ["POST system/repository"],
     "POST admin/hmc/limits": ["GET ops/apps/{app_}/limits", "PUT ops/apps/{app_}/limits"],
     # Models
     "POST admin/ai-tokens": ["PUT settings/config", "GET ai/limits", "PUT ai/limits"],

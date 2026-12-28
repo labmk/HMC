@@ -1483,7 +1483,7 @@ def hmc_update_fold(version: str, status: dict | None, newer: list[str], error: 
                  f'<button class="btn-primary" type="submit">{e(t("ops.update"))}</button></form>')
     else:
         body += f'<p class="hmc-hint" data-status>{e(t("ver.none_newer"))}</p>'
-    body += hmc_limits_form(status)
+    body += hmc_limits_form(status) + hmc_repository_form(status)
     return fold(title, body, sub=version_sub(version, len(newer)))
 
 
@@ -1509,6 +1509,13 @@ def hmc_limits_form(status: dict) -> str:
             f'{field(t("ops.mem_limit"), "memory", mem, id_="f-hmc-mem", autocapitalize="none", spellcheck="false", hint=t("ops.mem_hint", note=size_note("hmc")))}'
             f'{field(t("ops.cpu_limit"), "cpu", lim.get("cpu", ""), id_="f-hmc-cpu", autocapitalize="none", spellcheck="false", hint=t("ops.cpu_hint"))}'
             f'<p class="hmc-hint">{e(t("ver.lim_hint"))}</p>'
+            f'<button class="btn-primary" type="submit">{e(t("ops.apply"))}</button></form>')
+
+
+def hmc_repository_form(status: dict) -> str:
+    """HMC's own image from another repository, at the version it runs."""
+    return (f'<h3>{e(t("dep.repo"))}</h3><form method="post" action="/_hmc/admin/hmc/repository" class="hmc-form">'
+            f'{field(t("dep.repo"), "repository", status.get("repo") or "", id_="f-hmc-repo", autocapitalize="none", spellcheck="false", hint=t("ver.repo_hint"))}'
             f'<button class="btn-primary" type="submit">{e(t("ops.apply"))}</button></form>')
 
 

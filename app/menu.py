@@ -709,7 +709,7 @@ SECTIONS = (("status", "Status and update"), ("deployment", "Deployment settings
 HMC_SECTION = "Run by HMC"
 PLUGINS_SECTION = "Plugins"
 # A flat leaf's section and its new leaf; one absent here is one of the app's own nodes.
-MOVES = {"deployment": "deployment/settings", "trust": "deployment/trust",
+MOVES = {"deployment": "deployment/settings", "trust": "deployment/trust", "repository": "deployment/repository",
          "secrets": "plugins/secrets", "keys": "plugins/keys", "public-name": "app/public-name",
          "router": "web/router", "backup": "backup/on", "backup-schedule": "backup/schedule",
          "backup-state": "backup/state", "monitoring": "observability/monitoring", "logs": "observability/logs",
@@ -900,6 +900,12 @@ def hmc_nodes(who: str = "") -> list:
           fields=[{"key": k, "label": T(label)} for k, label in (
               ("repository", "Image repository"), ("limits", "Limits"), ("health", "Checks after a change"),
               ("why_deployment", "Where the rest lives"))]),
+        n("repository", "Image repository", "form", read="system/hmc",
+          submit={"method": "POST", "path": "system/repository"},
+          form=[{"key": "repository", "type": "string", "label": "Image repository",
+                 "help": "Where HMC and the App Store's HM apps come from, host/path without a tag. HMC restarts "
+                         "at the same version; not healthy in 90 s, the previous image comes back. A new "
+                         "address must be in the agent's Registries first."}]),
         n("logs", "Logs", "log", read="ops/apps/hmc/logs"),
         why("redeploy", "Redeploy"),
     ]
