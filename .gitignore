@@ -1,0 +1,5 @@
+data/
+__pycache__/
+.pytest_cache/
+# a starter for a volume named data is configuration, not data (catalogue/ci.yaml)
+!catalogue/starters/*/data/

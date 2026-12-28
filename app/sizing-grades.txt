@@ -1,0 +1,53 @@
+# Sizing grades: memory limit and storage size per app and grade
+
+Read by app/sizing.py at every install, update and refresh; the operator's memory for an app wins
+(docs/operations.md, "Sizing"). Columns: memory S M L, storage S M L, then what was measured.
+An app without a row is refused unless the operator set its memory.
+
+## Per container
+
+Memory is the container's `resources.limits.memory`. Storage is the budget for `<root>/data/<app>`;
+podman cannot bound a bind-mounted directory, so it is checked, not enforced. Measured is grade M
+on homesrv, 2026-11-15: the cgroup's `memory.peak` since the container started, and the data
+directory. A peak at the limit is page cache being reclaimed, not a shortage; the kernel's OOM log
+is the signal that a limit is too small.
+
+| app | memory S | memory M | memory L | storage S | storage M | storage L | measured |
+|---|---|---|---|---|---|---|---|
+| hmc | 1Gi | 1Gi | 1Gi | 1Gi | 1Gi | 2Gi | ~175 MB in use; OOM at 128Mi (HMC#384) and at 256Mi with an in-container python3 (HMC#469); 237 MB data |
+| hmfoto | 4Gi | 4Gi | 6Gi | 50Gi | 250Gi | 1000Gi | 15 OOM kills at 3Gi while ingesting; 2.1 GB median; 4.2 MB per item |
+| hmeme | 3Gi | 3Gi | 4Gi | 20Gi | 50Gi | 200Gi | 238 MB peak; 9.6 GB data |
+| hmedia | 4Gi | 4Gi | 6Gi | 50Gi | 250Gi | 1000Gi | the catalogue's HM-tier name, installed as one picture archive: hmfoto's row |
+| hmtrip | 512Mi | 1Gi | 1Gi | 5Gi | 10Gi | 50Gi | 122 MB peak; 527 MB data |
+| hmtree | 512Mi | 512Mi | 512Mi | 1Gi | 2Gi | 5Gi | 73 MB peak; 33 MB data |
+| hmbi | 512Mi | 512Mi | 512Mi | 1Gi | 2Gi | 5Gi | 131 MB peak, ran without a limit; 3 MB data |
+| hmcrunchy | 256Mi | 256Mi | 512Mi | 1Gi | 1Gi | 2Gi | 65 MB peak |
+| hmchatops | 128Mi | 128Mi | 256Mi | 1Gi | 1Gi | 1Gi | 55 MB peak |
+| hmfin | 384Mi | 384Mi | 512Mi | 1Gi | 2Gi | 5Gi | not yet measured |
+| hmarchivist | 1536Mi | 1536Mi | 2Gi | 2Gi | 5Gi | 10Gi | 14 OOM kills at 512Mi during OCR (2026-11-28), 260 MB idle; the archive folder is a host path, not counted |
+| hmnews | 512Mi | 512Mi | 1Gi | 1Gi | 2Gi | 5Gi | not yet measured; the worker reads pages up to 5 MB with trafilatura |
+| hmcards | 1536Mi | 1536Mi | 2Gi | 2Gi | 5Gi | 10Gi | not yet measured; two OCR models and a picture index in memory |
+| hmgames | 256Mi | 256Mi | 256Mi | 1Gi | 1Gi | 1Gi | not yet measured; serves pages and files, stores nothing |
+| ai | 8Gi | 28Gi | 32Gi | 20Gi | 50Gi | 100Gi | 24.9 GB text model reading, 7 OOM kills at 24Gi (2026-11-27); 33.5 GB models |
+| prometheus | 1Gi | 2Gi | 4Gi | 5Gi | 10Gi | 20Gi | 397 MB peak; 601 MB data |
+| grafana | 1536Mi | 1536Mi | 2Gi | 2Gi | 5Gi | 10Gi | 1.2 GB peak; 801 MB data |
+| blackbox | 128Mi | 128Mi | 128Mi | 1Gi | 1Gi | 1Gi | 49 MB peak |
+| bckp | 2Gi | 4Gi | 8Gi | 1Gi | 1Gi | 2Gi | at the limit during a run (cache); 254 MB data |
+| forge | 1Gi | 1Gi | 2Gi | 20Gi | 100Gi | 200Gi | at the limit (cache); 50 GB, mostly the image registry |
+| resilio | 1Gi | 1Gi | 2Gi | 10Gi | 20Gi | 50Gi | 81 MB peak; 7.4 GB data |
+| files | 512Mi | 512Mi | 1Gi | 1Gi | 1Gi | 2Gi | not measured; index and previews of a large tree |
+| ward | 512Mi | 512Mi | 512Mi | 1Gi | 1Gi | 2Gi | 128 MB peak |
+| wifi | 2Gi | 2Gi | 2Gi | 1Gi | 1Gi | 2Gi | 1.4 GB peak; 113 MB data |
+| wifidb | 1Gi | 1Gi | 1Gi | 1Gi | 2Gi | 5Gi | 388 MB peak; 538 MB data |
+| tvblock | 256Mi | 256Mi | 256Mi | 1Gi | 1Gi | 1Gi | 77 MB peak |
+| nodeexporter | 128Mi | 128Mi | 128Mi | 1Gi | 1Gi | 1Gi | 43 MB peak |
+| podmanexporter | 256Mi | 256Mi | 256Mi | 1Gi | 1Gi | 1Gi | 39 MB peak |
+| mktxp | 128Mi | 128Mi | 128Mi | 1Gi | 1Gi | 1Gi | 34 MB peak |
+| unpoller | 256Mi | 256Mi | 256Mi | 1Gi | 1Gi | 1Gi | 55 MB peak |
+| smartctl | 128Mi | 128Mi | 128Mi | 1Gi | 1Gi | 1Gi | 39 MB peak |
+| ci | 512Mi | 512Mi | 512Mi | 1Gi | 1Gi | 1Gi | 40 MB peak (the runner; jobs run in their own containers); 36 KB data |
+| loki | 1Gi | 1Gi | 2Gi | 5Gi | 10Gi | 20Gi | ~100 MB in a scratch run reading the last hour of the journal; 30 days kept (HMC#680) |
+| alloy | 512Mi | 512Mi | 512Mi | 1Gi | 1Gi | 1Gi | ~75 MB in a scratch run; the data is the journal cursor (HMC#680) |
+
+Sidecars share their app's pod and carry no limit of their own (the agent refuses one); HMC's own
+container is set by the installer, so its row is checked but not applied.

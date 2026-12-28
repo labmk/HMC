@@ -1,0 +1,42 @@
+# FileBrowser Quantum, as HMC starts it. HMC rewrites the lines between the two `hmc:sources`
+# markers at an update from the folders setting; the rest is yours to edit and is kept.
+server:
+  sources:
+    # hmc:sources begin (HMC rewrites these lines at an update from the folders setting)
+    - path: /srv/resilio
+      name: Resilio
+      config:
+        defaultEnabled: true
+    # hmc:sources end
+  cacheDir: /home/filebrowser/data/cache
+  disableUpdateCheck: true
+  database:
+    path: /home/filebrowser/data/database.sqlite
+  filesystem:
+    createFilePermission: "664"
+    createDirectoryPermission: "775"
+auth:
+  methods:
+    password:
+      enabled: false
+    oidc:
+      enabled: true
+      issuerUrl: "{origin}/_hmc/oidc"
+      scopes: "openid profile email groups"
+      userIdentifier: preferred_username
+      groupsClaim: groups
+      adminGroup: admin
+      userGroups:
+        - admin
+frontend:
+  name: Files
+http:
+  port: 8080
+  baseURL: /files/
+  disableWebDAV: true
+  trustProxyHeaders: true
+  trustedProxies:
+    - 127.0.0.0/8
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16

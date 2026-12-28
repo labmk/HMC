@@ -1,0 +1,73 @@
+product: unifi
+title: Wi-Fi controller (UniFi)
+summary: The UniFi Network controller for the house's access points and switches.
+tile: true
+deploy: true
+signin:
+  kind: own
+people: onoff
+cannot:
+  - UniFi has no OIDC on a local controller; it keeps its own login.
+blocked_by: null
+apps:
+  # host network: device discovery and adoption are L2 broadcast and 10001/udp, which a
+  # bridge network does not pass. MongoDB binds 127.0.0.1 only.
+  - name: wifidb
+    notes: https://www.mongodb.com/docs/manual/release-notes/
+    # UniFi Network names no MongoDB above 8.0; 8.2 and 8.3 are rapid releases, not patches of it.
+    line: "8.0"
+    health: null
+    path: false
+    port: 27017
+    manifest:
+      image: docker.io/library/mongo:8.0.40
+      network: host
+      # The image runs `/docker-entrypoint-initdb.d/*.js` once, on an empty database. Nothing
+      # else writes into `init`, so the command writes the script before handing over to the
+      # image's entrypoint: it makes the controller's user in `admin` from the environment
+      # (no secret lands in the file). `--auth` because host network leaves 127.0.0.1 open to
+      # every local process; the probe's `ping` needs no user. clusterMonitor: the controller
+      # runs serverStatus on admin, refused under --auth without it (UniFi move, 2026-10-11).
+      args:
+        - bash
+        - -c
+        - printf %s "$1" >/docker-entrypoint-initdb.d/unifi.js && exec docker-entrypoint.sh mongod --auth --bind_ip 127.0.0.1
+        - unifi-init
+        - 'const e=process.env,n=e.MONGO_DBNAME;db.getSiblingDB("admin").createUser({user:e.MONGO_USER,pwd:e.MONGO_PASS,roles:[{role:"clusterMonitor",db:"admin"}].concat(["","_stat","_audit","_restore"].map(s=>({role:"dbOwner",db:n+s})))})'
+      env: {TZ: "{tz}", MONGO_USER: unifi, MONGO_DBNAME: unifi}
+      secrets: [MONGO_PASS]
+      run_as: 10040
+      volumes:
+        - {name: init, mount: /docker-entrypoint-initdb.d}
+        - {name: data, mount: /data/db}
+      probe: {exec: [mongosh, --quiet, --eval, "db.runCommand({ping:1})"], initial_delay: 20, timeout: 10}
+      limits: {memory: 1Gi, cpu: 1000m}
+  - name: wifi
+    notes: https://community.ui.com/releases
+    health: null
+    path: false
+    port: 8443
+    admin_page: "{lans}/"
+    manifest:
+      image: lscr.io/linuxserver/unifi-network-application:10.6.109-ls159
+      network: host
+      env:
+        TZ: "{tz}"
+        PUID: "1000"
+        PGID: "1000"
+        MONGO_HOST: 127.0.0.1
+        MONGO_PORT: "27017"
+        MONGO_USER: unifi
+        MONGO_DBNAME: unifi
+        MONGO_AUTHSOURCE: admin
+      secrets: [MONGO_PASS]
+      capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+      volumes:
+        - {name: data, mount: /config}
+      # /status answers 200 while the controller is "starting up", also after it gave up on a
+      # MongoDB it could not reach, so only "up":true is healthy: it sat at up:false for 10h
+      # behind a healthy probe after a failed wifidb update (2026-11-08). A failing probe
+      # restarts the container, which retries the database; a migration on upgrade is up:false
+      # for minutes, so db_migrating counts as healthy rather than being restarted mid-way.
+      probe: {exec: [sh, -c, "curl -fsk https://127.0.0.1:8443/status | grep -qE '\"up\":true|\"db_migrating\":true'"], initial_delay: 120, timeout: 10}
+      limits: {memory: 2Gi, cpu: 2000m}

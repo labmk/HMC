@@ -1,0 +1,4 @@
+hmkit 7.56.0 @ 30facb3 (contract 2.35): contract/ and tools/
+hmkit 7.31.0 @ 3781e26: design/primitives.css
+hmkit 5.84.0 @ 55f00ab3ef28cdae1477a74fc3373df7629fe47b: ui/ (hm-bar drift since is a separate change)
+hmkit 7.32.0 @ 7dfb414: app/static/board.js and board.css, byte-identical to ui/

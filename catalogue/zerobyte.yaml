@@ -1,0 +1,65 @@
+product: zerobyte
+title: Backups (zerobyte)
+summary: zerobyte, restic backups of every app's data, driven by HMC through its API.
+tile: true
+deploy: true
+signin:
+  kind: own
+people: admins
+cannot:
+  - zerobyte keeps its own login until it is known to accept a trusted header.
+  - zerobyte has no base path setting, so it keeps its own hostname and has no People column.
+  - It reads the whole host read-only, mounts snapshots through /dev/fuse and runs as root.
+blocked_by: null
+apps:
+  # `bckp`: the name the pod, the rootful allowlist and hmbckp.<zone> already use (S7a D4)
+  - name: bckp
+    notes: github:nicotsx/zerobyte
+    health: /api/healthcheck
+    path: false
+    port: 9898
+    admin_page: "{own}/"
+    manifest:
+      image: ghcr.io/nicotsx/zerobyte:v0.46.0
+      # reads every file under / (0600 secrets included) and restores with owner, mode,
+      # setuid bits and file caps; the agent admits the host half only with the operator's
+      # per-app host grant in allow.json (S7a D4)
+      rootful: true
+      ports:
+        - {container: 4096, host: 9898}
+      env:
+        TZ: "{tz}"
+        BASE_URL: "https://hmbckp.{zone}"
+        TRUST_PROXY: "true"
+        # the key step's sign-in comes from HMC on the LAN port; better-auth checks its Origin
+        TRUSTED_ORIGINS: "{lan}"
+        # HMC#62: the pre-backup webhook is HMC on its LAN port (the app's snapshot first). The
+        # default 60 s is under the 300 s contract §8 gives admin.backup, so a slow snapshot would
+        # fail the run
+        WEBHOOK_ALLOWED_ORIGINS: "{hmc}"
+        WEBHOOK_TIMEOUT: "320"
+      # APP_SECRET encrypts the restic password in zerobyte's database. HMC_ADMIN_PASSWORD is
+      # not read by zerobyte: the key step signs the first user up with it (D2 holds the admin
+      # among the app's own secrets)
+      secrets: [APP_SECRET, HMC_ADMIN_PASSWORD]
+      capabilities: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, FSETID, SETFCAP, SYS_ADMIN]
+      volumes:
+        - {name: data, mount: /var/lib/zerobyte}
+      host:
+        # one read-only view of the host root; the repository and the restore target keep
+        # their own writable mounts at the container paths the repository config names
+        paths:
+          - {path: /, mount: /host_root, readonly: true}
+          - {path: "{root}/data/backups", mount: /host_data/backups, readonly: false}
+          - {path: "{root}/data/restore", mount: /host_data/restore, readonly: false}
+        devices: [/dev/fuse]
+      probe: {exec: [wget, -q, -O, /dev/null, "http://127.0.0.1:4096/api/healthcheck"], initial_delay: 20, timeout: 5}
+      # seven schedules start together at 02:00; 1Gi was OOM-killed mid-backup (hm #188)
+      limits: {memory: 4Gi, cpu: 1000m}
+    admin:
+      secret: HMC_ADMIN_PASSWORD
+      user: admin
+      where: "zerobyte's own sign-in at hmbckp.<zone>, user admin"
+    key:
+      kind: zerobyte
+      name: hmc

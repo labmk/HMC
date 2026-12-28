@@ -1,0 +1,15 @@
+{
+  "registries": [
+    "localhost/",
+    "registry.example.com/"
+  ],
+  "rootful": [],
+  "host_network": [],
+  "host": {},
+  "middlewares": [
+    "intranet",
+    "hmc-edge"
+  ],
+  "postgres_image": "docker.io/library/postgres",
+  "cloudflared_image": "docker.io/cloudflare/cloudflared:latest"
+}

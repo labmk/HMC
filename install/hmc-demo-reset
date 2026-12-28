@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""hmc-demo-reset: puts a demo HMC back to its kept start state (docs/operations.md, Demo).
+
+    hmc-demo-reset tick     what the timer runs every minute: a due reset, or what HMC asked for
+    hmc-demo-reset reset    put everything back now
+    hmc-demo-reset keep     make the present state the start state
+
+hmc-install --demo installs it with its timer; no other host has it. Run as root.
+
+A reset stops HMC, its agent, the apps and Traefik, puts back the data, the configuration, the
+units, the podman secrets and the agent's files, and starts what ran when the state was kept.
+An app installed since is gone, an app removed since is back, each with its version and its data.
+
+HMC and this script share two files under HMC's data directory: HMC writes demo.json (the
+schedule, a request, what a reset must not bring back), this writes demo-state.json (when it ran,
+how it ended). HMC's file is data from a container: read without following a link, each value
+checked, and nothing in it names a path or a command.
+
+Python 3 stdlib only. app/demo.py loads this file for slot() and next_slot(), so HMC shows the
+times this keeps. HMC_INSTALL_SYSROOT exists for the tests only.
+"""
+import datetime
+import fcntl
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+EVERY = (1, 2, 3, 4, 6, 8, 12, 24)      # hours: each divides a day, so the times repeat daily
+DEFAULT = {"every": 24, "at": "03:00", "tz": ""}
+AT = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+ACTIONS = ("reset", "keep")
+S = os.environ.get("HMC_INSTALL_SYSROOT", "")
+CONF = Path(S + "/etc/hmc-install.env")
+QUADLETS = Path(S + "/etc/containers/systemd")
+USERS = ("hmc", "hmapps")
+SECRETS = ".local/share/containers/storage/secrets"
+TUNNEL = "hmc-cloudflared"              # stays up: it answers while the rest is down
+SPARE = 512 * 1024 * 1024               # left free after a copy
+
+
+class Failed(Exception):
+    """The step that did not work, in words for System, Demo."""
+
+
+# ------------------------------------------------------------ the schedule
+
+def zone(name):
+    import zoneinfo
+    try:
+        return zoneinfo.ZoneInfo(name) if name else None
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+
+
+def schedule(doc) -> dict:
+    """The three schedule values of demo.json, each its default when it is not one."""
+    doc = doc if isinstance(doc, dict) else {}
+    at, tz = doc.get("at"), doc.get("tz")
+    return {"every": doc["every"] if doc.get("every") in EVERY and not isinstance(doc.get("every"), bool)
+            else DEFAULT["every"],
+            "at": at if isinstance(at, str) and AT.fullmatch(at) else DEFAULT["at"],
+            "tz": tz if isinstance(tz, str) and zone(tz) else DEFAULT["tz"]}
+
+
+def _slots(now: float, s: dict):
+    """Every reset time from yesterday to tomorrow, by the wall clock of the household."""
+    tz = zone(s["tz"])
+    today = datetime.datetime.fromtimestamp(now, tz).date()
+    h, m = map(int, s["at"].split(":"))
+    for d in (-1, 0, 1):
+        day = today + datetime.timedelta(days=d)
+        for hour in range(h % s["every"], 24, s["every"]):
+            yield datetime.datetime.combine(day, datetime.time(hour, m), tzinfo=tz).timestamp()
+
+
+def slot(now: float, s: dict) -> float:
+    """The latest reset time not after `now`."""
+    return max(t for t in _slots(now, s) if t <= now)
+
+
+def next_slot(now: float, s: dict) -> float:
+    return min(t for t in _slots(now, s) if t > now)
+
+
+# ------------------------------------------------------------ files
+
+def read_json(p: Path) -> dict:
+    """{} for a missing, linked, large or broken file."""
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            doc = json.loads(f.read(65536))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def write_json(p: Path, doc: dict, mode: int, own=None) -> None:
+    """Whole or not at all. The new file is made exclusively, so a link planted under its name
+    is refused rather than followed."""
+    t = p.with_name(f".{p.name}.{os.getpid()}")
+    t.unlink(missing_ok=True)
+    with os.fdopen(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w") as f:
+        json.dump(doc, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(t, mode)
+    if own:
+        os.chown(t, *own, follow_symlinks=False)
+    os.replace(t, p)
+
+
+def sh(*cmd, check=True):
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if check and r.returncode:
+        raise Failed(f"{Path(cmd[0]).name} {cmd[1] if len(cmd) > 1 else ''}: "
+                     + ((r.stderr or r.stdout).strip().splitlines() or [f"exit {r.returncode}"])[-1][:300])
+    return r
+
+
+class Host:
+    def __init__(self):
+        conf = dict(line.split("=", 1) for line in CONF.read_text().splitlines()
+                    if "=" in line and not line.startswith("#")) if CONF.is_file() else {}
+        if conf.get("DEMO") != "1":
+            raise SystemExit("hmc-demo-reset: this host is not a demo; nothing was changed")
+        self.root = Path(S + conf["ROOT"])
+        self.home = self.root / "demo"
+        self.baseline = self.home / "baseline"
+        self.state_file = self.home / "state.json"
+        self.hmc = self.root / "data/hmc"
+        self.home.mkdir(mode=0o700, exist_ok=True)
+        self.home.chmod(0o700)
+        self.state = read_json(self.state_file)
+
+    # ---------------------------------------------------- what a state is made of
+
+    def parts(self) -> dict:
+        """{name in the baseline: the live path}, directories and files."""
+        out = {"data": self.root / "data", "cnfg": self.root / "cnfg", "quadlets": QUADLETS,
+               "agent-conf": Path(S + "/etc/hmc-agent"), "agent-lib": Path(S + "/usr/local/lib/hmc-agent"),
+               "install-env": CONF, "secrets-root": Path(S + "/var/lib/containers/storage/secrets")}
+        for u in USERS:
+            out[f"secrets-{u}"] = Path(S + pwd.getpwnam(u).pw_dir) / SECRETS
+        return out
+
+    # ---------------------------------------------------- units
+
+    def units(self) -> list:
+        """[(uid or None, unit)] of every quadlet file here, Traefik's included, the tunnel's not."""
+        out = []
+        for d in [QUADLETS, *sorted((QUADLETS / "users").glob("*"))]:
+            uid = int(d.name) if d != QUADLETS and d.name.isdigit() else None
+            if d != QUADLETS and uid is None:
+                continue
+            for f in sorted(d.glob("*")):
+                if f.suffix in (".kube", ".container", ".pod") and f.stem != TUNNEL:
+                    out.append((uid, f.stem + ("-pod" if f.suffix == ".pod" else "")))
+        return out
+
+    def ctl(self, uid, *args, check=True):
+        if uid is None:
+            return sh("systemctl", *args, check=check)
+        return sh("runuser", "-u", pwd.getpwuid(uid).pw_name, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                  "systemctl", "--user", *args, check=check)
+
+    def running(self) -> list:
+        return [[uid, u] for uid, u in self.units() if self.ctl(uid, "is-active", "-q", u, check=False).returncode == 0]
+
+    def stop(self) -> None:
+        """The agent first, so nothing starts an app again meanwhile."""
+        self.ctl(None, "stop", "hmc-agent")
+        for uid, u in self.units():
+            self.ctl(uid, "stop", u, check=False)
+            if self.ctl(uid, "is-active", "-q", u, check=False).returncode == 0:
+                raise Failed(f"{u} does not stop")
+
+    def start(self, units) -> list:
+        """The names that did not start; one that fails does not keep the others down."""
+        for uid in [None, *sorted({uid for uid, _ in units if uid is not None})]:
+            self.ctl(uid, "daemon-reload", check=False)
+        bad = [] if self.ctl(None, "start", "hmc-agent", check=False).returncode == 0 else ["hmc-agent"]
+        # HMC before the apps, which read their people from it; Traefik with the root units first
+        for uid, u in sorted(units, key=lambda x: (x[1] != "hmc-traefik", x[1] != "hmc", x[1])):
+            self.ctl(uid, "reset-failed", u, check=False)
+            if self.ctl(uid, "start", u, check=False).returncode:
+                bad.append(u)
+        return bad
+
+    # ---------------------------------------------------- state
+
+    def save(self, **kw) -> None:
+        self.state = {k: v for k, v in {**self.state, **kw}.items() if v is not None}
+        write_json(self.state_file, self.state, 0o600)
+
+    def tell(self) -> None:
+        """What HMC shows on System, Demo."""
+        if self.hmc.is_dir():
+            write_json(self.hmc / "demo-state.json",
+                       {k: self.state[k] for k in ("kept_at", "last_reset", "error", "handled") if k in self.state}, 0o644)
+
+    def room(self) -> None:
+        need = sum(int(sh("du", "-sxB1", str(p)).stdout.split()[0]) for p in self.parts().values() if p.exists())
+        free = shutil.disk_usage(self.home).free
+        if need + SPARE > free:
+            raise Failed(f"not enough free space to keep a state: {need >> 20} MB needed, {free >> 20} MB free")
+
+    # ---------------------------------------------------- the two actions
+
+    def keep(self) -> None:
+        self.room()
+        fresh = self.home / "baseline.new"
+        shutil.rmtree(fresh, ignore_errors=True)
+        units = self.running()
+        self.save(busy="keep", units_now=units)
+        try:
+            self.stop()
+            fresh.mkdir(mode=0o700)
+            for name, src in self.parts().items():
+                if src.exists():
+                    sh("cp", "-a", "--reflink=auto", "--", str(src), str(fresh / name))
+            for left in ("demo.json", "demo-state.json"):    # they are of now, never of the kept state
+                (fresh / "data/hmc" / left).unlink(missing_ok=True)
+            write_json(fresh / "units.json", {"units": units}, 0o600)
+            old = self.home / "baseline.old"
+            shutil.rmtree(old, ignore_errors=True)
+            if self.baseline.exists():
+                self.baseline.rename(old)
+            fresh.rename(self.baseline)
+            shutil.rmtree(old, ignore_errors=True)
+            self.save(kept_at=int(time.time()), error=None)
+        finally:
+            bad = self.start(units)
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.save(busy=None, units_now=None)
+        if bad:
+            raise Failed(f"kept, but not started: {', '.join(bad)}")
+
+    def reset(self) -> None:
+        if not (self.baseline / "units.json").is_file():
+            raise Failed("no start state is kept yet")
+        asked = self.state.get("carry") if self.state.get("busy") == "reset" else read_json(self.hmc / "demo.json")
+        asked = {k: v for k, v in (asked or {}).items() if k != "request"}
+        self.save(busy="reset", carry=asked)     # a reset cut short is done again by the next tick
+        self.stop()
+        for name, live in self.parts().items():
+            self.put_back(self.baseline / name, live)
+        own = self.hmc.stat()
+        write_json(self.hmc / "demo.json", asked, 0o600, (own.st_uid, own.st_gid))
+        self.save(last_reset=int(time.time()), error=None)
+        self.tell()                 # before HMC starts: without it HMC sees no kept state and asks for one
+        bad = self.start([tuple(x) for x in read_json(self.baseline / "units.json").get("units", [])])
+        self.save(busy=None, carry=None)
+        if bad:
+            raise Failed(f"reset, but not started: {', '.join(bad)}")
+
+    def put_back(self, kept: Path, live: Path) -> None:
+        """`live` as it was kept. The directory itself stays: it may be a mount point."""
+        if live.is_dir() and not live.is_symlink():
+            sh("find", str(live), "-xdev", "-mindepth", "1", "-delete")
+        if not kept.exists():
+            return
+        if kept.is_dir():
+            live.mkdir(parents=True, exist_ok=True)
+            sh("cp", "-a", "--reflink=auto", "--", f"{kept}/.", str(live))
+        else:
+            sh("cp", "-a", "--", str(kept), str(live))
+
+    def act(self, action: str) -> bool:
+        try:
+            {"reset": self.reset, "keep": self.keep}[action]()
+            ok, why = True, None
+        except (Failed, OSError) as e:
+            ok, why = False, f"{action}: {e}"
+            print(f"hmc-demo-reset: {why}", file=sys.stderr)
+        self.save(error=why)
+        self.tell()
+        print(f"hmc-demo-reset: {action} {'done' if ok else 'failed'}")
+        return ok
+
+    def tick(self) -> bool:
+        busy = self.state.get("busy")
+        if busy == "keep":          # cut short: the start state is the one before, only the units are down
+            self.start([tuple(x) for x in self.state.get("units_now") or []])
+            self.save(busy=None, units_now=None, error="keep: interrupted; the earlier start state stays")
+            self.tell()
+            return False
+        if busy == "reset":
+            return self.act("reset")
+        ask = read_json(self.hmc / "demo.json")
+        req = ask.get("request")
+        if isinstance(req, dict) and req.get("action") in ACTIONS and isinstance(req.get("id"), str) \
+                and req["id"] != self.state.get("handled"):
+            self.save(handled=req["id"][:64])      # before the work: one that fails is not tried each minute
+            return self.act(req["action"])
+        kept = self.state.get("kept_at")
+        last = max(kept or 0, self.state.get("last_reset") or 0, self.state.get("tried") or 0)
+        now = time.time()
+        if kept and slot(now, schedule(ask)) > last:
+            self.save(tried=int(now))
+            return self.act("reset")
+        return True
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or sys.argv[1] not in ("tick", *ACTIONS):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if os.geteuid():
+        print("hmc-demo-reset: run as root", file=sys.stderr)
+        return 1
+    host = Host()
+    with open(host.home / "lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if sys.argv[1] == "tick" else 0))
+        except BlockingIOError:
+            return 0
+        host.state = read_json(host.state_file)
+        return 0 if (host.tick() if sys.argv[1] == "tick" else host.act(sys.argv[1])) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

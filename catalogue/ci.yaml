@@ -1,0 +1,39 @@
+product: ci
+title: CI runner (Forgejo Actions)
+summary: Forgejo's Actions runner, runs the forge's workflows as containers beside the apps.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+# hm docs/architecture.md 2026-11-09: the runner moves from hm's hand pod
+# (its own user, hmci) into the apps' store, accepting that a job holds that store's podman.
+cannot:
+  - It has no web UI; the forge address, labels and registration are set on its HMC app page.
+  - It holds the podman API of the apps' user, so a workflow job could start, stop or change any app HMC runs rootless, the forge included.
+  - It runs one job at a time, with no cache between jobs.
+blocked_by: null
+apps:
+  - name: ci
+    notes: https://code.forgejo.org/forgejo/runner/releases
+    health: null
+    path: false
+    port: null
+    manifest:
+      image: code.forgejo.org/forgejo/runner:13.3.0
+      args: [/bin/forgejo-runner, daemon, --config, /data/config.yaml]
+      env:
+        TZ: "{tz}"
+        DOCKER_HOST: unix:///run/podman/podman.sock
+      run_as: 0
+      readonly_root: true
+      host: {podman_socket: true}
+      volumes:
+        - {name: data, mount: /data}
+      tmpfs: [{mount: /tmp, size_mb: 64}]
+      probe: {exec: [pgrep, -f, forgejo-runner], initial_delay: 20, timeout: 5}
+      limits: {memory: 512Mi, cpu: 1000m}
+    files: [data/config.yaml]
+    setup:
+      script: ci.setup.sh
+      run: [sh, -c, "{script}"]

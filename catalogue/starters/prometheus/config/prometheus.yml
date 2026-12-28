@@ -1,0 +1,30 @@
+# HMC's starter (catalogue/starters/): written on a first install when the volume has none, then
+# this host's file, carried by the declarations. The two hmc-* jobs read the targets the agent
+# writes per app (monitor.put); add a host's own jobs below them.
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+ - job_name: prometheus
+   static_configs:
+    - targets: ['localhost:9091']
+ - job_name: 'hmc-scrape'
+   scrape_interval: 60s
+   file_sd_configs:
+     - files: ['/etc/prometheus/hmc/scrape/*.yml']
+ # 3m, under the 5m lookback (hmkit guardrails §6)
+ - job_name: 'hmc-probe'
+   scrape_interval: 3m
+   metrics_path: /probe
+   params:
+     module: [http_2xx]
+   file_sd_configs:
+     - files: ['/etc/prometheus/hmc/probe/*.yml']
+   relabel_configs:
+     - source_labels: [__address__]
+       target_label: __param_target
+     - target_label: __address__
+       replacement: localhost:9115
+     - target_label: probe
+       replacement: http

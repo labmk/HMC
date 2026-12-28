@@ -1,0 +1,44 @@
+product: ollama
+title: Local AI (Ollama)
+summary: Local AI models; the backend the Models section maps purposes to.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - Ollama has no authentication; it is reached on the LAN only, never routed or tunnelled.
+blocked_by: null
+apps:
+  - name: ai
+    notes: github:ollama/ollama
+    health: /api/version
+    path: false
+    port: 11434
+    manifest:
+      image: docker.io/ollama/ollama:0.40.25
+      ports: [{container: 11434, host: 11434}]
+      env:
+        TZ: "{tz}"
+        OLLAMA_HOST: 0.0.0.0:11434
+        OLLAMA_MODELS: /models
+        # Ollama writes its keypair to $HOME/.ollama on first start; with no home the
+        # container tried /.ollama and failed (hm services map, ai bring-up trap)
+        HOME: /models
+        OLLAMA_KEEP_ALIVE: 24h
+        # Two: the text model and the embedding model stay loaded together. With one, every
+        # embed between two readings unloaded the 19 GB text model and read it back from disk:
+        # ~89 loads in 12 h of an archive migration (hmarchivist, 2026-11-27).
+        OLLAMA_MAX_LOADED_MODELS: "2"
+        OLLAMA_NUM_PARALLEL: "1"
+        # MiB of old prompts llama-server keeps in memory, 8192 unless told. On top of the 19 GB
+        # text model it grew to 7 GB and the kernel killed the server at 28Gi.
+        LLAMA_ARG_CACHE_RAM: "2048"
+      run_as: 10150
+      volumes:
+        - {name: models, mount: /models}
+      probe: {exec: [ollama, --version], initial_delay: 20, period: 60}
+      # The full tier's Qwen3-30B-A3B is 19.1 GB at rest but reached 24.9 GB anonymous memory
+      # reading a document at 8192 context, and the kernel killed it 7 times at 24Gi
+      # (2026-11-26/27); bge-m3 beside it adds ~1.2 GB. 28Gi leaves the M host (64 GB) its headroom.
+      limits: {memory: 28Gi, cpu: 5000m}

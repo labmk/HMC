@@ -1,0 +1,31 @@
+product: tvblock
+title: SponsorBlock for TV (iSponsorBlockTV)
+summary: iSponsorBlockTV, skips sponsor segments and ads on the house's YouTube TV apps.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no web UI; its TVs, skip categories and whitelist are set on its HMC app page.
+  - It does not start until a TV is paired.
+blocked_by: null
+apps:
+  - name: tvblock
+    notes: github:dmunozv04/iSponsorBlockTV
+    health: null
+    path: false
+    port: null
+    manifest:
+      image: ghcr.io/dmunozv04/isponsorblocktv:v2.11.0
+      env: {TZ: "{tz}"}
+      run_as: 10010
+      readonly_root: true
+      volumes:
+        - {name: data, mount: /app/data}
+      tmpfs: [{mount: /tmp, size_mb: 16}]
+      probe: {exec: [pgrep, python3], initial_delay: 20, timeout: 5}
+      limits: {memory: 256Mi, cpu: 500m}
+    setup:
+      script: tvblock.setup.py
+      run: [python3, -c, "{script}"]

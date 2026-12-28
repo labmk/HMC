@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Build app/geo/places.tsv, the Location picker's countries and cities (docs/architecture.md).
+
+Input: a directory holding GeoNames' cities15000.txt, countryInfo.txt and admin1CodesASCII.txt
+(https://download.geonames.org/export/dump/, CC BY 4.0). Output rows, tab separated:
+  C <code> <country name> <lat> <lon> <radius m>
+  P <code> <city as shown> <IANA timezone> <lat> <lon> <ISO 3166-2 region, where known>
+A country's point is its capital (else its largest city) and its radius that of a disc of its
+area, so the map's circle at country precision is about the country's size (docs/architecture.md).
+A city name that repeats inside one country carries its region, "Springfield (Illinois)", so
+the shown text is unique per country and is what location.city stores.
+"""
+import math
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+# GeoNames' own admin1 numbers as ISO 3166-2. Austria's are the ISO numbers, and the letters of
+# Switzerland and the United States the ISO letters; every other country's city carries no region.
+DE = dict(zip((f"{n:02d}" for n in range(1, 17)),
+              "BW BY HB HH HE NI NW RP SL SH BB MV SN ST TH BE".split()))
+
+
+def iso_region(cc: str, admin1: str) -> str:
+    if cc == "DE":
+        return f"DE-{DE[admin1]}" if admin1 in DE else ""
+    if cc == "AT":
+        return f"AT-{int(admin1)}" if admin1.isdigit() and 1 <= int(admin1) <= 9 else ""
+    return f"{cc}-{admin1}" if cc in ("CH", "US") and re.fullmatch("[A-Z]{2}", admin1) else ""
+
+
+src = Path(sys.argv[1])
+out = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[1] / "app/geo/places.tsv"
+
+countries = {}
+for line in (src / "countryInfo.txt").read_text(encoding="utf-8").splitlines():
+    if line and not line.startswith("#"):
+        f = line.split("\t")
+        countries[f[0]] = (f[4], f[5], float(f[6] or 0))
+regions = {}
+for line in (src / "admin1CodesASCII.txt").read_text(encoding="utf-8").splitlines():
+    f = line.split("\t")
+    regions[f[0]] = f[1]
+
+cities = []
+for line in (src / "cities15000.txt").read_text(encoding="utf-8").splitlines():
+    f = line.split("\t")
+    cc, name, tz = f[8], f[1], f[17]
+    if cc in countries and tz and "\t" not in name:
+        cities.append((cc, name, regions.get(f"{cc}.{f[10]}", ""), tz, int(f[14] or 0),
+                       round(float(f[4]), 4), round(float(f[5]), 4), iso_region(cc, f[10])))
+
+dups = Counter((c[0], c[1]) for c in cities)
+seen, rows = set(), []
+centre = {}
+for cc, name, region, tz, pop, lat, lon, iso in sorted(cities, key=lambda c: -c[4]):
+    shown = f"{name} ({region})" if dups[(cc, name)] > 1 and region else name
+    if (cc, shown) not in seen:            # same name in the same region: the largest wins
+        seen.add((cc, shown))
+        rows.append((cc, shown, tz, lat, lon, iso))
+    if cc not in centre or name == countries[cc][1] and centre[cc][0] != countries[cc][1]:
+        centre[cc] = (name, lat, lon)      # the largest city, until the capital turns up
+
+with out.open("w", encoding="utf-8") as fh:
+    fh.write("# GeoNames (https://www.geonames.org), CC BY 4.0. Built by tools/places-build.\n")
+    for cc, (name, _, area) in sorted(countries.items(), key=lambda kv: kv[1][0]):
+        _, lat, lon = centre.get(cc, ("", "", ""))
+        radius = int(max(1000, round(math.sqrt(area * 1e6 / math.pi), -3))) if area else ""
+        fh.write(f"C\t{cc}\t{name}\t{lat}\t{lon}\t{radius}\n")
+    for cc, shown, tz, lat, lon, iso in sorted(rows, key=lambda r: (r[0], r[1].casefold())):
+        fh.write(f"P\t{cc}\t{shown}\t{tz}\t{lat}\t{lon}" + (f"\t{iso}" if iso else "") + "\n")
+print(f"{out}: {len(countries)} countries, {len(rows)} places")

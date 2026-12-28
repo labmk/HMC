@@ -1,0 +1,50 @@
+product: vaultwarden
+title: Passwords (Vaultwarden)
+summary: Passwords for the household, Bitwarden compatible.
+tile: true
+# the tile's drawing on Home and in the App Store, app/static/icon-<style>-vaultwarden.svg in every
+# style (app/iconset.py); without `icon` the tile shows a letter
+icon: vaultwarden
+deploy: true
+signin:
+  kind: oidc
+  redirect: /identity/connect/oidc-signin
+  client_id: SSO_CLIENT_ID
+  client_secret: SSO_CLIENT_SECRET
+people: onoff
+cannot:
+  - The Bitwarden apps and the web vault still ask for each person's master password; HMC signs a person in, it cannot unlock their vault.
+blocked_by: null
+apps:
+  - name: ward
+    notes: github:dani-garcia/vaultwarden
+    health: /alive
+    path: true
+    port: 8083
+    admin_page: "{public}/admin"
+    manifest:
+      image: docker.io/vaultwarden/server:1.38.0
+      ports: [{container: 8080, host: 8083}]
+      env:
+        TZ: "{tz}"
+        DOMAIN: "{public}"
+        ROCKET_ADDRESS: 0.0.0.0
+        ROCKET_PORT: "8080"
+        WEBSOCKET_ENABLED: "true"
+        SIGNUPS_ALLOWED: "false"
+        INVITATIONS_ALLOWED: "false"
+        SSO_ENABLED: "true"
+        SSO_ONLY: "false"
+        SSO_AUTHORITY: "{origin}/_hmc/oidc"
+        SSO_PKCE: "true"
+      secrets: [ADMIN_TOKEN, SSO_CLIENT_ID, SSO_CLIENT_SECRET]
+      run_as: 10080
+      volumes:
+        - {name: data, mount: /data}
+      probe: {exec: [/healthcheck.sh], initial_delay: 30, timeout: 5}
+      limits: {memory: 512Mi, cpu: 1000m}
+    # S7a D2: the /admin page's token, held by HMC and shown once to the installer
+    admin:
+      secret: ADMIN_TOKEN
+      user: null
+      where: the /ward/admin page

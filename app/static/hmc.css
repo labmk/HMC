@@ -1,0 +1,773 @@
+/* HMC's own layer, on tokens.css + primitives.css. Nothing here is inline:
+   HMC passes the CSP it demands of every mounted app (style-src 'self'). */
+.hmc-job progress { display: block; width: 100%; height: .65rem; accent-color: var(--accent); }
+.hmc-job { margin-block: var(--space-3); }
+@media (prefers-reduced-motion: reduce) { .hmc-job progress { animation: none; } }
+@view-transition { navigation: auto; }
+/* primitives' .app-frame is for apps that own the viewport: fixed, overflow
+   hidden. HMC's pages are documents, so the DOCUMENT scrolls: the frame is static,
+   at least a screen tall, with a 16px gutter. A bare frame left anything below the
+   fold unreachable (People's "Add a person", 2026-09-26). A fixed frame that
+   scrolled itself fixed that but made iOS 26 dim the bar's first row: Safari lays
+   its soft scroll-edge effect over the top edge whenever the document is not what
+   scrolls, and two fixed strips under the status bar (2.45.6, 2.48.0) did not stop
+   it. The operator's phone, 2026-11-11, on the five layouts of 2.49.1's top bar
+   test: only "the page scrolls, the bar sticky" (D) and an inner scroller under a
+   fixed bar (E) stayed clear. D is taken: it is the plain browser layout and keeps
+   tap-the-status-bar-to-top. The cost is iOS rubber-banding, which a fixed frame
+   stopped; the overscroll shows the page colour. */
+.app-frame.hmc { position: static; inset: auto; overflow: visible; overscroll-behavior: auto;
+  min-height: 100dvh; box-sizing: border-box;
+  padding-inline: max(var(--space-4), var(--safe-l)) max(var(--space-4), var(--safe-r));
+  padding-top: 0; }
+/* HMC#269: inside HMobile there is no bar; the gap it left under itself stays. */
+.app-frame.hmc.hmc-native { padding-top: var(--space-4); }
+.hmc main { max-width: 64rem; }
+/* The launcher fills what the bar leaves, so the store buttons sit on the bottom edge and
+   not under it. A min-height that subtracted the bar's height by hand went stale when the
+   bar grew a second row (HMC#298): the buttons hung 25 px below the fold and Home scrolled. */
+.app-frame.hmc:has(> main.hmc-launcher) { display: flex; flex-direction: column; }
+.hmc main.hmc-launcher { display: flex; flex-direction: column; flex: 1 0 auto; }
+/* The home field is the scheme's extreme, white in light and black in dark (operator,
+   2026-11-16): the grey --bg left the tiles without contrast. base-0 is each scheme's own end,
+   so no colour is invented here; the vendored tokens.css stays untouched. */
+body:has(main.hmc-launcher) { background: var(--base-0); }
+.hmc-mobile-apps { display: flex; gap: var(--space-2); margin-top: auto;
+  padding-block: var(--space-4); flex: none; }
+.hmc-mobile-app { display: inline-flex; align-items: center; justify-content: center;
+  width: var(--control-h); height: var(--control-h); padding: 0; }
+.hmc-mobile-app svg { flex: none; }
+.hmc-install { max-width: min(28rem, calc(100vw - 3rem)); color: var(--text);
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: var(--space-4); }
+.hmc-install::backdrop { background: rgb(0 0 0 / 40%); }
+.hmc main.hmc-narrow { max-width: 28rem; margin-inline: auto; }
+/* THE BAR (HMC#24). One row, three zones (hmkit blocks/ui.md "Where they
+   go"): the mark, which IS the Apps view; HMC's views; the account menu last.
+   Sticky to the viewport (the document scrolls), full-bleed past the frame's gutter. It
+   takes <hm-bar>'s transition name, so going into a mounted app the bar holds
+   still instead of a second one sliding in under it. */
+.hmc-bar { position: sticky; top: 0; z-index: 2; view-transition-name: hm-bar;
+  display: flex; align-items: center; gap: var(--space-2);
+  min-height: calc(var(--control-h) + var(--space-2)); padding-top: var(--safe-t);
+  margin: 0 calc(-1 * max(var(--space-4), var(--safe-r))) var(--space-4) calc(-1 * max(var(--space-4), var(--safe-l)));
+  padding-inline: max(var(--space-2), var(--safe-l)) max(var(--space-2), var(--safe-r));
+  background: var(--bg); border-bottom: 1px solid var(--border); }
+body:has(main.hmc-launcher) .hmc-bar { background: var(--base-0); }
+.hmc-mark { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--control-h); height: var(--control-h); border-radius: var(--radius); }
+/* No pill when current: the mark is HMC's home, current on the landing page, and a grey pill
+   round the white-tile artwork reads on a phone as a press that never released. */
+.hmc-mark img { display: block; width: 28px; height: 28px; }
+/* HMC#298, the native Home's two rows (hmobile#140): mark, search, name, status, account;
+   then a Settings menu and Upload, two icons with a 44 px tap target each. The views moved
+   into the Settings menu: four words beside everything else did not fit a 375 px phone
+   without dropping the magnifier (HMC#148). The second row wraps under the first. */
+.hmc-bar { flex-wrap: wrap; row-gap: 0; }
+.hmc-bar .wordmark { font-weight: 650; }
+.hmc-bar__tools { flex: 1 0 100%; display: flex; align-items: center; gap: var(--space-1);
+  min-height: var(--control-h); padding-bottom: var(--space-1); }
+.hmc-tool, .hmc-nav > summary { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--control-h); height: var(--control-h); border-radius: var(--radius); color: var(--text-muted); }
+.hmc-tool:hover, .hmc-nav > summary:hover { background: var(--bg-hover); }
+.hmc-tool[aria-current="page"], .hmc-nav[data-current] > summary { background: var(--bg-active); color: var(--accent-text); }
+.hmc-nav .hmc-menu__list { left: 0; right: auto; }
+.hmc-menu__list a[aria-current="page"] { background: var(--bg-active); color: var(--accent-text); font-weight: 600; }
+.hmc-menu__list [hidden] { display: none; }
+/* The connection light, for whoever has no attention light. Hidden until hmc.js has
+   asked: a light shown before anything was measured claims a state nobody computed. */
+.hmc-light { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-left: auto;
+  background: var(--text-faint); }
+.hmc-light:not([data-state]) { visibility: hidden; }
+.hmc-light[data-state="ok"] { background: var(--success); }
+.hmc-light[data-state="down"] { background: var(--danger); }
+/* THE STATUS LIGHT (HMC#47; one light with the connection): attention and connection in one dot.
+   It takes the auto margin. A count rides beside a red or yellow dot: colour is never the
+   only signal (tokens.css, --danger sits next to the accent). data-net="down" (hmc.js)
+   overrides the level, and its label says "HMC unreachable" first. */
+.hmc-attn { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--space-1); min-width: var(--control-h); height: var(--control-h); margin-left: auto;
+  padding: 0 var(--space-2); border-radius: var(--radius); color: var(--text); text-decoration: none;
+  font: 600 var(--text-sm)/1 var(--font-mono); }
+.hmc-attn:hover { background: var(--bg-hover); }
+.hmc-attn[aria-current="page"] { background: var(--bg-active); }
+.hmc-attn__dot { flex: none; display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--text-faint); }
+[data-level="red"] > .hmc-attn__dot { background: var(--danger); }
+[data-level="yellow"] > .hmc-attn__dot { background: var(--warning); }
+[data-level="green"] > .hmc-attn__dot { background: var(--success); }
+.hmc-attn[data-net="down"] > .hmc-attn__dot { background: var(--danger); }
+.hmc-attn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+  gap: var(--space-2); }
+.hmc-attn-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-raised); }
+.hmc-attn-item[data-level="red"] { border-left: 4px solid var(--danger); }
+.hmc-attn-item[data-level="yellow"] { border-left: 4px solid var(--warning); }
+.hmc-attn-item[data-acked] { opacity: .6; border-left-color: var(--border-strong); }
+/* HMC#332: one header for every kind (dot, subject, status; then the reason or the two tags) and
+   one row of equal buttons, <Action> Details Acknowledge; a red item's reason field sits above. */
+.hmc-attn-item__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+  flex: 1 1 100%; margin: 0; font-size: inherit; min-width: 0; overflow-wrap: anywhere; }
+[data-level="red"] .hmc-attn-item__head .hmc-attn__dot { background: var(--danger); }
+[data-level="yellow"] .hmc-attn-item__head .hmc-attn__dot { background: var(--warning); }
+.hmc-attn-item__status { color: var(--text-muted); }
+.hmc-attn-item__text { flex: 1 1 100%; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.hmc-attn-item > .hmc-hint { flex-basis: 100%; margin: 0; }
+.hmc-attn-reason { flex: 1 1 100%; min-width: 0; min-height: var(--control-h); }
+/* Equal columns, not flex: a link's padding sits outside a zero flex-basis, a form's does not. */
+.hmc-attn-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  flex: 1 1 100%; gap: var(--space-2); }
+/* Four buttons (Dismiss, 2026-11-16) overlap in one phone row at doubled text: two by two there. */
+@media (max-width: 600px) {
+  .hmc-attn-acts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.hmc-attn-acts > * { min-width: 0; margin: 0; }
+.hmc-attn-acts > form { display: flex; }
+.hmc-attn-acts form .btn { flex: 1 1 auto; }
+/* Half a phone row at doubled text is narrower than "Acknowledge" (WebKit): labels hyphenate, the row stays equal. */
+.hmc-attn-acts .btn { justify-content: center; text-align: center; min-height: var(--control-h);
+  min-width: 0; white-space: normal; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word;
+  padding-inline: var(--space-2); }
+.hmc-facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-1) var(--space-3); }
+.hmc-facts dt { color: var(--text-muted); }
+.hmc-facts dd { margin: 0; overflow-wrap: anywhere; }
+.hmc-attn-empty { color: var(--text-muted); }
+.hmc-menu { position: relative; flex: none; }
+.hmc-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center;
+  justify-content: center; width: var(--control-h); height: var(--control-h); border-radius: 50%; }
+.hmc-menu > summary::-webkit-details-marker { display: none; }
+.hmc-menu > summary::marker { content: ""; }
+.hmc-avatar { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  border-radius: 50%; background: var(--bg-sunken); border: 1px solid var(--border-strong);
+  font: 600 var(--text-sm)/1 var(--font-mono); color: var(--text); }
+.hmc-menu__list { position: absolute; right: 0; top: calc(100% + var(--space-1)); min-width: 12rem;
+  background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow-2); padding: var(--space-1); display: flex; flex-direction: column; }
+.hmc-menu__list form { margin: 0; }
+.hmc-menu__list a, .hmc-menu__list button { display: flex; align-items: center; width: 100%;
+  min-height: var(--control-h); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--text); text-decoration: none; font-weight: 400; justify-content: flex-start; }
+.hmc-menu__list a:hover, .hmc-menu__list button:hover { background: var(--bg-hover); }
+.hmc-menu__who { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--text-sm);
+  color: var(--text-muted); border-bottom: 1px solid var(--border); margin-bottom: var(--space-1); }
+/* Style in the account menu: one row, the two words side by side, the chosen one filled. */
+.hmc-menu__list .hmc-menu__style { padding: var(--space-2) var(--space-3); margin-block: var(--space-1);
+  border-block: 1px solid var(--border); }
+.hmc-menu__style > span { display: block; font-size: var(--text-sm); color: var(--text-muted); margin-bottom: var(--space-1); }
+.hmc-menu__style > div { display: flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.hmc-menu__list .hmc-menu__style button { flex: 1; justify-content: center; border-radius: 0; }
+.hmc-menu__list .hmc-menu__style button[aria-checked="true"] { background: var(--bg-active); color: var(--accent-text); font-weight: 600; }
+.hmc-bar .wordmark { margin-left: var(--space-1); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; }
+.hmc-back { margin: 0 0 var(--space-2); }
+.hmc-form { max-width: 28rem; margin-inline: auto; }
+.hmc-form + .hmc-form { margin-top: var(--space-4); }
+.hmc-hint, .hmc-muted { color: var(--text-muted); font-size: var(--text-sm); }
+.hmc-error { color: var(--danger); }
+.hmc-flash { border-left: 3px solid var(--accent); padding: var(--space-2) var(--space-3);
+  background: var(--accent-quiet); overflow-wrap: anywhere; }
+.hmc-shown__dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); margin: 0; }
+.hmc-shown__dl dt { color: var(--text-muted); }
+.hmc-shown__dl dd { margin: 0; }
+.hmc-shown .hmc-log__bar { margin-top: var(--space-2); }
+/* The launcher: a home screen, so icons and names, no versions. */
+.hmc-apps { list-style: none; margin: var(--space-4) 0; padding: 0; display: grid; gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); }
+.hmc-tile { display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  padding: var(--space-3) var(--space-1); border-radius: var(--radius); min-width: 0;
+  text-decoration: none; color: var(--text); text-align: center; }
+.hmc-tile:hover { background: var(--bg-hover); }
+.hmc-tile img, .hmc-tile__mono { width: 64px; height: 64px; border-radius: 12px; box-shadow: var(--shadow-1); }
+.hmc-tile__mono { display: flex; align-items: center; justify-content: center; background: var(--bg-raised);
+  border: 1px solid var(--border-strong); font: 600 var(--text-lg)/1 var(--font-mono); }
+.hmc-tile__name { font-weight: 600; font-size: var(--text-sm); max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  overflow-wrap: normal; word-break: normal; hyphens: none;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.hmc-tile__name--long { font-size: calc(var(--text-sm) * .88); }
+.hmc-tile__name--longest { font-size: calc(var(--text-sm) * .75); }
+/* What waits in the app, on the tile's corner (hmc.js, from /_hmc/api/badges): ink, not the accent. */
+.hmc-tile__count { position: absolute; top: var(--space-1); left: calc(50% + 32px); transform: translateX(-60%);
+  min-width: 1.375rem; padding: .25rem .375rem; border-radius: 1rem; background: var(--text); color: var(--bg);
+  font: 700 var(--text-xs)/1 var(--font-mono); text-align: center; }
+.hmc-tile__note { font-size: var(--text-xs); color: var(--text-faint); }
+/* Home (HMC#446, HMC#448): a held tile opens its menu, not the browser's link preview. */
+.hmc-apps[data-home] > li { position: relative; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* The tile's own width: centred on a tile in the last column, a wider menu ran off the screen. */
+.hmc-tilemenu { position: absolute; z-index: 5; top: calc(100% - var(--space-2)); left: 0; right: 0;
+  display: flex; flex-direction: column; padding: var(--space-1); border-radius: var(--radius);
+  background: var(--bg-raised); border: 1px solid var(--border-strong); box-shadow: var(--shadow-1); }
+.hmc-tilemenu button { text-align: center; background: transparent; border: 0; padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius); color: var(--text); font: inherit; min-height: 44px; }
+.hmc-tilemenu button:hover, .hmc-tilemenu button:focus-visible { background: var(--bg-hover); }
+.hmc-home-edit { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.hmc-home-edit[hidden] { display: none; }
+.hmc-apps--edit > li[data-key] { touch-action: none; cursor: grab; }
+.hmc-apps--edit > li[data-key] .hmc-tile { outline: 1px dashed var(--border-strong); }
+.hmc-tile--dragging { opacity: 0.6; cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) {
+  .hmc-apps--edit > li[data-key] .hmc-tile > :first-child { animation: hmc-jiggle 0.3s ease-in-out infinite alternate; }
+  .hmc-apps--edit > li[data-key]:nth-child(2n) .hmc-tile > :first-child { animation-delay: -0.15s; }
+}
+@keyframes hmc-jiggle { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+/* The Apps catalogue: an installed product's tile carries a green check in its corner. */
+.hmc-tile--product { position: relative; }
+/* HMC#311: Home's last tile opens the catalogue, an outline so it does not read as an app */
+.hmc-tile--add .hmc-tile__mono { background: transparent; box-shadow: none; border: 2px dashed var(--border-strong); }
+.hmc-tile__check { position: absolute; top: var(--space-1); right: var(--space-1); width: 1.5rem; height: 1.5rem;
+  display: flex; align-items: center; justify-content: center; border-radius: 50%;
+  background: var(--success); color: var(--bg); font: 700 var(--text-sm)/1 var(--font-ui); }
+/* An installed product's Install is grey, not a faded red: it reads as off. */
+.hmc-form .btn-primary[disabled] { background: var(--bg-raised); color: var(--text-faint);
+  border-color: var(--border); opacity: 1; filter: none; }
+/* One scale for every page: the page's name, a section, a part of it. pages.outline numbers the
+   headings; tests/browser/look_acceptance.py measures their sizes and the space around them. */
+.hmc main :is(h1, h2, h3, h4) { line-height: 1.25; letter-spacing: 0; text-transform: none; color: var(--text); }
+.hmc main h1 { font-size: 28px; margin: var(--space-2) 0 var(--space-4); }
+.hmc main h2 { font-size: var(--text-lg); font-weight: 650; margin: var(--space-5) 0 var(--space-3); }
+.hmc main :is(h3, h4) { font-size: var(--text-md); font-weight: 650; margin: var(--space-5) 0 var(--space-2); }
+.hmc main h4 { color: var(--text-muted); }
+/* a heading that opens its box needs no room above it */
+.hmc main :is(.fold-body, .card, .hmc-part, .subsec, .rb-page) > :is(h2, h3, h4):first-child { margin-top: 0; }
+.hmc main :is(.hmc-part, .subsec, .hmc-block) { margin-top: var(--space-5); }
+.hmc main :is(.fold-body, .hmc-part) > :is(.hmc-part, .subsec):first-child { margin-top: 0; }
+.hmc main .hmc-block > h2:first-child { margin-top: 0; }
+/* Lists of things with an address: a card per row, never a wide table. */
+.hmc-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); display: grid; gap: var(--space-2); }
+.hmc-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  color: var(--text); text-decoration: none; min-width: 0; }
+.hmc-row code { color: var(--text-muted); overflow-wrap: anywhere; min-width: 0; }
+.hmc-row form { margin: 0 0 0 auto; }
+a.hmc-row:hover { background: var(--bg-hover); }
+/* People: one card per person. */
+/* A person is a .folditem: the closed line is name,
+   handle, role and must stay one line, so the name may shrink and truncate
+   but the role chip never does. */
+.hmc-person__name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hmc-person > summary .chip { flex: 0 0 auto; }
+.hmc-person > .fold-body { display: grid; gap: var(--space-3); }
+.hmc-person .foldsec { margin: 0; background: var(--bg); }
+.hmc-status-admin { --tone: var(--accent-text); --tint: var(--accent-quiet); }
+.hmc-status-disabled { --tone: var(--danger); }
+.hmc-access-list { display: grid; gap: var(--space-2); }
+.hmc-access { display: grid; grid-template-columns: minmax(0, 1fr) 7rem; gap: var(--space-2);
+  align-items: center; margin: 0; }
+.hmc-access > label { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.hmc-access__state { grid-column: 1 / -1; font-size: var(--text-sm); }
+.hmc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); }
+/* A facts or resource node's commands (contract 2.7): one row, wrapping on a phone like .hmc-actions */
+.hmc-commands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); margin: var(--space-3) 0; }
+.hmc-commands > form { margin: 0; min-width: 0; }
+/* a command that asks first: its summary is the button, the open form takes the row's full width */
+.hmc-command > summary { list-style: none; cursor: pointer; }
+.hmc-command > summary::-webkit-details-marker { display: none; }
+.hmc-command[open] { flex-basis: 100%; }
+.hmc-command[open] > form { margin-top: var(--space-4); }
+.hmc-gap { margin-top: var(--space-4); }
+.hmc-empty { max-width: 28rem; margin-inline: auto; }
+.hmc-scroll { overflow-x: auto; }
+/* a declared key reads whole; the table scrolls inside .hmc-scroll instead (docs/architecture.md) */
+.hmc-decl code { white-space: nowrap; }
+/* A table's scroll box sets no margin, so a button after it touched the last row
+   (Monitoring fold, 2026-10-15). */
+.hmc-scroll:not(:last-child) { margin-bottom: var(--space-4); }
+.hmc-people td, .hmc-people th { vertical-align: top; }
+.hmc-inline { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0; }
+.hmc-inline select { min-width: 0; }
+/* Location: the price field with its Ask AI button on one line, the button never squeezed. */
+.hmc-price { display: flex; gap: var(--space-2); align-items: center; }
+.hmc-price input { flex: 1 1 8rem; min-width: 0; }
+.hmc-price .btn { flex: 0 0 auto; }
+/* The home map (docs/architecture.md): one SVG, its viewBox centred on the point and
+   sliced, so a phone shows the middle of what a desktop shows. */
+.hmc-map-box { height: 15rem; border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden; background: var(--bg-raised); touch-action: none; }
+.hmc-map-svg { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.hmc-map-area { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 2;
+  vector-effect: non-scaling-stroke; }
+.hmc-map-pin { fill: var(--accent); stroke: var(--bg); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.hmc-map-zoom { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
+.hmc-map-zoom[hidden] { display: none; }
+.hmc-check { display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-3); }
+.hmc-report { list-style: none; padding: 0; font-size: var(--text-sm); }
+.hmc-report .st-fail { color: var(--danger); }
+.hmc-report .st-warn { color: var(--warning); }
+.hmc-log { position: relative; min-width: 0; }
+.hmc-log__bar { display: flex; gap: var(--space-2); align-items: flex-start;
+  margin-bottom: var(--space-2); }
+.hmc-log__bar[hidden] { display: none; }
+.hmc-log__levels { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-width: 0;
+  flex: 1 1 0; align-self: center; }
+.hmc-log__lvl { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm);
+  font-weight: 600; cursor: pointer; }
+.hmc-log__lvl.st-fail { color: var(--danger); }
+.hmc-log__lvl.st-warn { color: var(--warning); }
+.hmc-log__copy { margin-left: auto; flex: none; }
+.hmc-report li[hidden] { display: none; }
+.hmc-copy { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-sunken);
+  padding: var(--space-3); border-radius: var(--radius-sm); font-family: var(--font-mono);
+  font-size: var(--text-sm); }
+.hmc-update { position: fixed; left: var(--space-3); right: var(--space-3);
+  bottom: calc(var(--space-3) + var(--safe-b)); margin: 0; padding: var(--space-3);
+  background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow-2); display: flex; gap: var(--space-3); align-items: center;
+  justify-content: space-between; }
+.hmc-update[hidden] { display: none; }
+
+/* HMC#32: link icons. The registry row shows the tile's image at tile size, and
+   the icon source is a radio group whose labels must NOT pick up the kit's
+   uppercase field-label rule (.field > label), hence the wrapping div. */
+/* The app's square before its name: one size on every row and heading,
+   picture or letter, so the names line up whatever an app ships. */
+.hmc-appicon { flex: 0 0 auto; display: inline-flex; width: 32px; height: 32px; margin-right: var(--space-3);
+               border-radius: 8px; overflow: hidden; background: #fff; box-shadow: var(--shadow-1); vertical-align: middle; }
+.hmc-appicon img { width: 100%; height: 100%; object-fit: cover; }
+.hmc-appicon__mono { width: 100%; display: flex; align-items: center; justify-content: center;
+                     background: var(--bg-raised); font-weight: 600; color: var(--text); }
+summary > .hmc-appicon { margin-block: calc(-1 * var(--space-1)); }
+.hmc-h1-app { display: flex; align-items: center; }
+.hmc-h1-app > .hmc-appicon { width: 40px; height: 40px; border-radius: 10px; }
+/* A view switcher (hmkit ui/views.css) on the heading's row: the heading keeps the width it needs. */
+.hmc-h1-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  margin: var(--space-2) 0 var(--space-4); }
+.hmc-h1-row > h1 { margin: 0; min-width: 0; }
+.hmc-link .hmc-tile { padding: 0; }
+.hmc-link .hmc-tile img, .hmc-link .hmc-tile__mono { width: 40px; height: 40px; border-radius: 9px; }
+.hmc-choices { border: 0; padding: 0; margin: 0 0 var(--space-4); min-width: 0; }
+.hmc-choices legend { font-size: var(--text-md); font-weight: 600; color: var(--text-muted); margin-bottom: var(--space-1); }
+.hmc-choices label { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-h); }
+.hmc-days > div { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }   /* seven weekdays on one or two lines */
+.hmc-choices input[type="file"] { max-width: 100%; }
+/* The browser draws "Choose File" against the top edge of a field this high: the button takes the
+   height that is left and the padding centres it (HMC#732). */
+.hmc input[type="file"] { padding-block: 6px; max-width: 100%; }
+.hmc input[type="file"]::file-selector-button { height: calc(var(--control-h) - 14px); margin: 0 var(--space-3) 0 0;
+  padding: 0 var(--space-3); font: 600 var(--text-sm)/1 var(--font-ui); color: var(--text); background: var(--bg-raised);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; }
+.hmc-choices legend code { text-transform: none; letter-spacing: 0; }   /* an env name's case matters (s6d) */
+.hmc-choices + .hmc-choices--after { border-top: 1px solid var(--border); padding-top: var(--space-3); }   /* HM apps, then other makers' (auto-update) */
+.hmc-wrap, .hmc-wrap code { overflow-wrap: anywhere; }   /* a digest or a long image reference in running text */
+/* ---- S5 Part D: search, upload, receipts, routing (HMC#10) ---- */
+/* The search link sits beside the mark (HMC#298); the status light takes the auto margin. */
+.hmc-search-link { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--control-h); height: var(--control-h); border-radius: var(--radius);
+  color: var(--text-muted); }
+.hmc-search-link:hover { background: var(--bg-hover); }
+.hmc-search-link[aria-current="page"] { background: var(--bg-active); color: var(--accent-text); }
+.hmc-search { display: flex; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.hmc-search input { flex: 1 1 auto; min-width: 0; }
+/* The settings search is the top of the cog's panel, then the four
+   views. The panel is as wide as the bar's row allows, so a phone's 375 px holds it whole,
+   and its results scroll inside it rather than push the page. */
+.hmc-menu__list--settings { width: min(26rem, calc(100vw - var(--space-3) * 2));
+  max-height: calc(100dvh - 8rem); overflow-y: auto; box-sizing: border-box; }
+.hmc-settings-search { display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-2); border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-1); }
+.hmc-settings-search[hidden] { display: none; }
+.hmc-settings-search [hidden] { display: none !important; }
+.hmc-settings-search input { width: 100%; min-width: 0; box-sizing: border-box; }
+.hmc-settings-search .hmc-hint { margin: 0; }
+.hmc-settings-search ul { list-style: none; margin: 0; padding: 0; }
+.hmc-settings-search li { border-top: 1px solid var(--border); }
+.hmc-settings-search li a { flex-direction: column; align-items: flex-start; justify-content: center;
+  gap: var(--space-1); padding: var(--space-2) var(--space-3); box-sizing: border-box;
+  overflow-wrap: anywhere; }
+.hmc-settings-search li span { color: var(--text-muted); font-size: var(--text-sm); }
+.hmc-menu__views { display: flex; flex-direction: column; }
+.hmc-setting-target { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+.hmc-hitgroup { margin: 0 0 var(--space-4); }
+.hmc-hitgroup > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  font-size: var(--text-md); margin: 0 0 var(--space-2); }
+.hmc-hitgroup > h2 .hmc-muted { font-weight: 400; font-size: var(--text-sm); }
+.hmc-hit { display: grid; gap: 2px; min-height: var(--control-h); align-content: center;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.hmc-hit:hover { background: var(--bg-hover); }
+.hmc-hit__label { font-weight: 600; }
+.hmc-hit .hmc-hint { margin: 0; }
+/* The drop zone IS the file input's label: the input stays a real, visible control, so a phone
+   with JavaScript off still chooses files; hmc.js only lets a drop land anywhere on it. */
+.hmc-drop { display: grid; gap: var(--space-3); justify-items: center; text-align: center;
+  padding: var(--space-5) var(--space-3); margin: 0 0 var(--space-3);
+  border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-sunken); }
+.hmc-drop[data-over] { border-color: var(--accent-text); background: var(--accent-quiet); }
+.hmc-drop__say { font-weight: 600; }
+.hmc-drop input { max-width: 100%; }
+.hmc-takes { list-style: none; padding: 0; margin: 0 0 var(--space-3); display: grid; gap: var(--space-1);
+  font-size: var(--text-sm); overflow-wrap: anywhere; }
+/* The send table (S5): a line a file, a column an app. On a phone the
+   table scrolls sideways inside its wrapper, never the page, and the file column stays put. */
+.hmc-wide { max-width: 60rem; }
+.hmc-mx__wrap { overflow-x: auto; isolation: isolate; margin: 0 0 var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--bg-raised); }
+.hmc-mx { width: 100%; }
+.hmc-mx th, .hmc-mx td { padding: var(--space-1) var(--space-2); vertical-align: middle; }
+.hmc-mx thead th { text-align: center; white-space: nowrap; }
+.hmc-mx .hmc-mx__file { position: sticky; left: 0; z-index: 2; background: var(--bg-sunken);
+  text-align: left; min-width: 9rem; max-width: 14rem; }
+/* The grid is a div inside the cell: `display: grid` on the <th> itself stops it being a
+   table cell, and the column then ignores its width and runs over the app columns. */
+.hmc-mx tbody .hmc-mx__file { top: auto; z-index: 1; font-weight: 400; text-transform: none; letter-spacing: 0;
+  font-size: var(--text-sm); color: var(--text); width: 14rem; }
+.hmc-mx__f { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); column-gap: var(--space-2);
+  align-items: center; max-width: 14rem; }
+.hmc-mx__img { grid-row: span 2; width: 3.5rem; height: 3.5rem; object-fit: cover;
+  border-radius: calc(var(--radius) / 2); background: var(--bg-hover); }
+.hmc-mx__ext { display: grid; place-items: center; font: 700 var(--text-xs)/1 var(--font-mono);
+  color: var(--text-faint); }
+.hmc-mx__name { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow-wrap: anywhere; font-weight: 600; line-height: 1.25; }
+.hmc-mx__state { font-size: var(--text-xs); overflow-wrap: anywhere; }
+/* Models' two overviews: the same sideways-scrolling table, a model or an
+   app per line. The first column is a name, not a file card, so it is narrower. */
+.hmc-mx--ai th, .hmc-mx--ai td { vertical-align: top; text-align: left; font-size: var(--text-sm); }
+.hmc-mx--ai thead th { text-align: left; }
+.hmc-mx--ai td { min-width: 8rem; }
+.hmc-mx--ai .hmc-mx__file, .hmc-mx--ai tbody .hmc-mx__file { width: auto; min-width: 7rem; max-width: 11rem;
+  overflow-wrap: anywhere; font-weight: 600; }
+.hmc-mx--ai .chip { font-size: var(--text-xs); }
+/* By purpose (pages.purpose_grid): the household and each app a group of cells, one per function,
+   that wrap to the window; the page grows past its reading measure for them. */
+.hmc main:has(.hmc-mg) { max-width: 100rem; }
+.hmc-mg { margin: 0; padding: var(--space-3) 0; border: 0; border-top: 1px solid var(--border); min-width: 0; }
+.hmc-mg:first-of-type { border-top: 0; padding-top: 0; }
+.hmc-mg:last-of-type { padding-bottom: var(--space-4); }
+.hmc-mg > legend { float: left; width: 100%; padding: 0; margin: 0 0 var(--space-2); font-weight: 600; }
+.hmc-mg__cells { clear: both; display: grid; gap: var(--space-3) var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
+.hmc-mg__cell { min-width: 0; }
+.hmc-mg__cell select { width: 100%; }
+.hmc-mg .hmc-mx__lo { margin: var(--space-1) 0 0; }
+.hmc-mx__form { margin: var(--space-1) 0 0; }
+.hmc-mx__form .btn-primary { min-height: var(--control-h); }
+.hmc-mx__state[data-tone="bad"] { color: var(--danger); }
+.hmc-mx__state[data-tone="good"] { color: var(--success); }
+.hmc-mx__state progress { width: 100%; height: .5rem; }
+.hmc-space__bar { width: 100%; min-width: 6rem; height: .5rem; }
+.hmc-mx__cell { text-align: center; min-width: var(--control-h); }
+.hmc-mx__cell[data-off] { color: var(--text-faint); }
+.hmc-mx__mark { display: grid; place-items: center; min-height: var(--control-h); font-weight: 700; }
+.hmc-mx__mark[data-tone="good"] { color: var(--success); }
+.hmc-mx__mark[data-tone="bad"] { color: var(--danger); }
+/* The whole cell is the hit area: a bare 20px box in a 44px column is too small to tap. */
+.hmc-mx__cell input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0;
+  min-height: 0; cursor: pointer; }
+.hmc-mx__cell label { display: grid; place-items: center; min-height: var(--control-h); cursor: pointer; }
+.hmc-mx thead .hmc-mx__app label { display: grid; justify-items: center; gap: 2px; cursor: pointer; }
+.hmc-mx thead .hmc-mx__app input { width: 1.25rem; height: 1.25rem; margin: 0; }
+.hmc-mx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.hmc-check input { width: 1.25rem; height: 1.25rem; flex: none; }
+/* A yes/no is a switch on the right of its words (HMC#314); a pick from a list stays a box. */
+.hmc-check > input[role=switch], .field label > input[role=switch] { order: 1; margin-left: auto; }
+.field label:has(> input[role=switch]) { display: flex; align-items: center; gap: var(--space-2); }
+.hmc-form textarea[spellcheck="false"], .fold-body textarea[spellcheck="false"] { font-family: var(--font-mono); font-size: var(--text-sm); }
+.hmc-receipt { margin: 0; padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
+.hmc-receipt p { margin: 0; overflow-wrap: anywhere; }
+/* A receipt page's file name and reason are long unbroken words: wrap them too (#543). */
+.hmc-receipt .hmc-facts dd { overflow-wrap: anywhere; min-width: 0; }
+.hmc-receipt[data-tone="ok"] { --tone: var(--success); }
+.hmc-receipt[data-tone="bad"] { --tone: var(--danger); }
+.hmc-receipt[data-tone="wait"] { --tone: var(--warning); }
+.chip[data-tone="ok"] { color: var(--success); }
+.chip[data-tone="bad"] { color: var(--danger); }
+.chip[data-tone="wait"] { color: var(--warning); }
+.hmc-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.hmc-filter { display: grid; gap: 2px; color: var(--text-muted); min-width: 0; }
+.hmc-filter select { min-width: 0; max-width: 100%; }
+.hmc-filters__form { display: contents; }
+.hmc-filters__end { margin-left: auto; }   /* Activity's Copy all, at the right of the filters */
+.hmc-found { align-self: flex-end; padding-bottom: 12px; font-size: var(--text-sm); color: var(--text-muted); white-space: nowrap; }
+/* The time range picker (pages._range_picker): a <details> styled as a select, its menu hanging below. */
+.hmc-range { position: relative; }
+.hmc-range > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-2);
+  min-height: var(--control-h); padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-sunken); color: var(--text); font-size: var(--text-md); white-space: nowrap; }
+.hmc-range > summary::-webkit-details-marker { display: none; }
+.hmc-range > summary::marker { content: ""; }
+.hmc-range > summary::after { content: "▾"; color: var(--text-muted); font-size: var(--text-sm); }
+.hmc-range__menu { position: absolute; left: 0; top: calc(100% + var(--space-1)); z-index: 20;
+  width: min(18rem, calc(100vw - 2 * var(--space-3))); padding: var(--space-1); display: flex; flex-direction: column;
+  background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-2); }
+.hmc-range__menu > a { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--space-3);
+  border-radius: var(--radius-sm); color: var(--text); text-decoration: none; font-size: var(--text-md); }
+.hmc-range__menu > a:hover { background: var(--bg-hover); }
+.hmc-range__menu > a[aria-current] { background: var(--accent-quiet); font-weight: 600; }
+.hmc-range__custom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2);
+  margin-top: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-1); border-top: 1px solid var(--border); }
+.hmc-range__custom label { display: grid; gap: 2px; font-size: var(--text-xs); color: var(--text-muted); min-width: 0; }
+.hmc-range__custom input { min-width: 0; width: 100%; }
+.hmc-range__custom button { grid-column: 1 / -1; }
+.hmc-audit-row pre { margin: var(--space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); }
+.hmc-rule { margin: 0 0 var(--space-3); padding: var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius); min-width: 0; }
+.hmc-rule > legend { font-weight: 700; padding: 0 var(--space-1); }
+.hmc-ruleset { margin: 0 0 var(--space-3); min-width: 0; }
+.hmc-ruleset h3 { margin-top: 0; }
+.hmc-ruleset textarea, .hmc-ruleset select { width: 100%; }
+.hmc-ruleset .hmc-row > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.hmc-ruleset .hmc-row time { color: var(--text-muted); }
+.hmc-secret { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hmc-inline input[type="password"] { flex: 1 1 12rem; width: auto; min-width: 0; }
+/* The Status fold's one row of buttons: Update to <select> [Update] [Roll back to …]
+   (docs/architecture.md). The select is as wide as its tag, so the row stays one line at 390 px. */
+.hmc-ops-row select { width: auto; }
+.hmc-ops-row > form { flex-wrap: nowrap; }
+/* A URL in a facts table wraps rather than pushing the table past a phone's width. */
+.hmc-people td code, .hmc-people th code { overflow-wrap: anywhere; word-break: break-all; }
+/* Files (HMC#33): one cell a row, the meta under the name, so 390 px needs no sideways scroll;
+   Change opens a column of one-line forms. */
+.hmc-files-acts { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
+.hmc-files-acts input { flex: 1 1 6rem; width: auto; min-width: 0; }
+/* Administrative folds: subject, section and detail have distinct weight and
+   spacing. Keep the gutter usable on a phone even at the third level. */
+.hmc .foldsec > .fold-body { padding: var(--space-4); }
+/* A fold inside a fold (a detail that expands in place) is shown by indent and tone. */
+.hmc .foldsec .foldsec { background: var(--bg); }
+.hmc .foldsec .foldsec > summary { font-size: var(--text-md); font-weight: 600; }
+.hmc .foldsec .foldsec .foldsec { border-color: transparent; border-left-color: var(--border-strong); border-radius: 0; }
+.hmc .foldsec .foldsec .foldsec > summary { color: var(--text-muted); }
+.hmc .fold-body > :last-child { margin-bottom: 0; }
+/* .hmc-node is the same content as a page of its own (hmkit blocks/settings.md) */
+.hmc :is(.fold-body, .hmc-node) form + form, .hmc :is(.fold-body, .hmc-node) form + .foldsec,
+.hmc :is(.fold-body, .hmc-node) .foldsec + form { margin-top: var(--space-4); }
+/* ...but not a form that is one button of a row: the second one sat lower than the first
+   (Go on | Stop in an app's commands, Update | Check again) */
+.hmc :is(.fold-body, .hmc-node) :is(.hmc-inline, .hmc-commands, .hmc-actions) > form + form { margin-top: 0; }
+.hmc :is(.fold-body, .hmc-node) .hmc-form { margin-inline: 0; width: 100%; }
+/* HMC#727: 16 px between a button and what is above it, wherever the form is drawn. A .field and
+   .hmc-scroll already end with that margin; a bare label, text box or table ends with none, and a
+   button under one touched it. tests/browser/gaps_acceptance.py measures every page. */
+.hmc form:not(.hmc-inline) > :is(label, textarea, table, dl) + :is(button, .btn, .hmc-inline, .hmc-actions, .hmc-commands),
+.hmc main :is(table, dl) + :is(form, button, .btn, .hmc-inline, .hmc-actions, .hmc-commands),
+.hmc main form + :is(ul, table, .hmc-scroll, .hmc-list, details),
+.hmc main .hmc-mx__wrap + form,
+.hmc form > .card + :is(.card, button, .hmc-actions) { margin-top: var(--space-4); }
+.hmc main .hmc-commands > form + details { margin-top: 0; }   /* a row of buttons: one of them asks its word first */
+.hmc form > .card > .field:last-child, .hmc form > .card > .field:last-child > :last-child { margin-bottom: 0; }
+.hmc main .subsec:not(:last-child) { margin-bottom: var(--space-4); }
+.hmc form > p:has(+ :is(button, .btn, .actions, .hmc-inline, .hmc-actions)) { margin-bottom: var(--space-4); }
+.hmc textarea { vertical-align: top; }   /* no gap of a text line under the box */
+.hmc .fold-body .field > label { display: block; margin-bottom: var(--space-2); }
+.hmc .fold-body input:not([type="checkbox"]):not([type="radio"]),
+.hmc .fold-body select, .hmc .fold-body textarea { max-width: 100%; min-width: 0; }
+.hmc-time-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.hmc-lazy > summary { font-weight: 650; }
+.hmc [aria-busy="true"][data-panel-src] { opacity: .65; }
+@media (max-width: 30rem) {
+  .hmc .foldsec > .fold-body { padding: var(--space-3); }
+  .hmc .foldsec .foldsec > .fold-body { padding: var(--space-2); }
+}
+
+/* HMC#471: info notes behind one ℹ right of the name they explain (hmc.js), a 44 px hit region
+   that does not grow the row: negative block margins give the label its own height back. A
+   section's ℹ shows only on its open page, not on the closed row. */
+.hmc-info { flex: none; width: 44px; height: 44px; min-height: 44px; margin: -12px -8px -12px 0;
+  padding: 0; display: inline-grid; place-items: center; vertical-align: middle; background: none;
+  border: 0; color: var(--text-faint); font: 600 13px/1 var(--font-ui); text-transform: none;
+  letter-spacing: 0; cursor: pointer; }
+.hmc-info > span { display: grid; place-items: center; width: 20px; height: 20px;
+  border: 1.5px solid currentColor; border-radius: 50%; }
+.hmc-info:hover, .hmc-info:active { background: none; color: var(--text); }
+.hmc-info[aria-expanded="true"] { color: var(--accent-text); }
+details:not([open]) > summary > .hmc-info { display: none; }
+.hmc-info-panel { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--border-strong); max-width: 40rem; }
+.hmc-info-panel[hidden] { display: none; }
+.hmc-info-panel > .hmc-hint { margin: 0; }
+.hmc-info-panel > .hmc-hint + .hmc-hint { margin-top: var(--space-2); }
+.hmc-info-panel > span.hmc-hint { display: block; }
+
+/* HMC#300: hold-to-reveal passphrase (native hmobile#146). The eye sits inside the
+   field's right edge with a 44 px hit region; touch-action and the callout rules stop
+   a long press from scrolling, selecting or opening the iOS menu instead of revealing. */
+.hmc-reveal-wrap { position: relative; }
+.hmc-reveal-wrap > input:not([type=checkbox]):not([type=radio]) { padding-right: 48px; }
+.hmc-reveal { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; min-height: 44px;
+  padding: 0; display: grid; place-items: center; background: none; border: 0;
+  color: var(--text-faint); touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; }
+.hmc-reveal:hover, .hmc-reveal:active { background: none; }
+.hmc-reveal[aria-pressed="true"] { color: var(--accent); }
+.hmc-reveal[hidden] { display: none; }
+
+/* Passkeys (HMC#337): the control ships hidden and passkey.js shows it only where it can work. */
+.hmc-passkey[hidden], .hmc-passkey [hidden] { display: none; }
+.hmc-passkey { margin-top: var(--space-4); }
+.hmc-passkey-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: var(--space-4); }
+.hmc-passkey-row > .hmc-hint { margin: 0 0 var(--space-2); }
+/* An update's breaking change on its card, and the facts' lists. */
+.hmc-attn-item__break { color: var(--warning); font-weight: 600; }
+.hmc-facts__list { margin: 0; padding-left: 1.1em; }
+.hmc-facts__list li + li { margin-top: var(--space-1); }
+.hmc-facts dd { overflow-wrap: anywhere; }
+
+/* Apps control (HMC#391): the Status fold's last two hours, one row per series. The line takes
+   the text colour at rest; a stale or missing series says so in words (data-tone), never as a
+   flat line at zero. */
+.hmc-spark__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.hmc-spark__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-2); align-items: baseline; }
+.hmc-spark__title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.hmc-spark__value { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hmc-spark__value[data-tone="bad"] { color: var(--text-muted); }
+.hmc-spark__value[data-tone="wait"] { color: var(--warning); }
+.hmc-spark__range { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.hmc-spark { grid-column: 1 / -1; width: 100%; height: 40px; display: block; color: var(--accent);
+  background: var(--bg-sunken); border-radius: var(--radius); }
+.hmc-spark polyline { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.hmc-spark circle { fill: currentColor; }
+.hmc-spark[data-state="stale"] { color: var(--warning); }
+.hmc-controls { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); align-items: end; margin: var(--space-4) 0; }
+.hmc-control { width: 22rem; max-width: 100%; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; min-width: 0; }
+.hmc main .hmc-controls > form + form { margin-top: 0; }
+.hmc-control label { flex: 1 1 100%; color: var(--text-muted); margin-bottom: var(--space-3); }
+.hmc .hmc-control input[name="confirm"] { flex: 0 1 12em; width: 12em; }   /* the word and its button on one line */
+/* Facts tables share one first column, so HMC's and the app's own in Status read as one table. */
+.hmc-factrows { table-layout: fixed; }
+.hmc-factrows :is(th, td) { overflow-wrap: anywhere; }
+.hmc-factrows th[scope="row"] { width: min(13rem, 40vw); }
+.hmc-scroll:has(+ .hmc-status-own) { margin-bottom: 0; }
+.hmc-status-own:not(:last-child) { margin-bottom: var(--space-4); }
+
+/* Routing's label page: one sample item, large enough to tell what it shows. */
+.hmc-label__img { display: block; width: 100%; max-height: 60vh; object-fit: contain;
+  border-radius: var(--radius); background: var(--bg-hover); }
+
+
+/* The catalogue's filter bar: the four choices in a row where they fit, stacked on a phone. */
+.hmc-mc-filter { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: end; margin-bottom: var(--space-4); }
+.hmc-mc-filter .field { margin: 0; min-width: 10rem; flex: 1 1 10rem; }
+.hmc-mc-filter__go { margin: var(--space-2) 0 0; flex: 1 0 100%; }
+
+/* HMC#520: a group heading over a run of rows (Settings, System), as a phone's Settings names its
+   sections. It splits the list of rows into one card per journey. */
+/* catalogue `frame` (/_hmc/open/<app>): the app fills the window under the bar, the bar is the way back */
+.hmc-frame { position: fixed; inset: var(--bar-bottom, 0px) 0 0 0; width: 100%; height: calc(100dvh - var(--bar-bottom, 0px));
+  border: 0; background: var(--bg); }
+
+/* A resource's items as rows (contract 2.10): facts as columns, the inline field and its note, the
+   actions at the row's end on the same line; the table scrolls in its box at phone width. */
+.hmc-rows { width: 100%; border-collapse: collapse; }
+.hmc-rows thead :is(th, td) { font-size: var(--text-xs); color: var(--text-faint); font-weight: 600; text-align: left;
+  border-bottom: 1px solid var(--border); padding: var(--space-1) var(--space-2); }
+.hmc-rows tbody :is(th, td) { vertical-align: middle; padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border); font-weight: 400; text-align: left; }
+.hmc-rows tbody th { overflow-wrap: anywhere; background: none; color: var(--text); font-size: var(--text-sm); }
+.hmc-rows thead :is(th, td) { background: none; }
+.hmc-rows .hmc-edit { min-width: 14rem; }
+.hmc-rows .hmc-edit input { width: 100%; box-sizing: border-box; margin: 0; }
+.hmc-note { display: block; font-size: var(--text-xs); color: var(--text-muted); }
+.hmc-row-acts { white-space: nowrap; text-align: right; }
+.hmc .fold-body .hmc-row-acts > :is(form, details) { display: inline-block; margin: 0 0 0 var(--space-1); vertical-align: middle; }
+.hmc-row-acts .hmc-command[open] { display: block; white-space: normal; text-align: left; }
+.hmc-filterlinks { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
+.hmc-filterlinks a { padding: var(--space-1) var(--space-3); border: 1px solid var(--border-strong); border-radius: 999px;
+  color: var(--text); text-decoration: none; font-size: var(--text-sm); }
+.hmc-filterlinks a[aria-current] { background: var(--text); color: var(--bg-raised); border-color: var(--text); }
+.hmc-menu-link { margin: 0 0 var(--space-2); font-weight: 600; }
+/* A tree of choices (contract 2.16, pages._tree_set): with JavaScript a branch opens by its twist. */
+.hmc-tree ul { list-style: none; margin: 0; padding: 0 0 0 var(--space-5); }
+.hmc-tree > ul { padding-left: 0; }
+.hmc-tree__row { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-h); }
+.hmc-tree .hmc-check { margin: 0; }
+.hmc-tree__twist { display: none; }
+.hmc-js .hmc-tree__twist { display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--control-h); height: var(--control-h); margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.hmc-js .hmc-tree__twist::before { content: ""; width: 10px; height: 10px; border: solid var(--text);
+  border-width: 0 2.5px 2.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.hmc-js .hmc-tree__twist[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+.hmc-js .hmc-tree li:not(.hmc-tree__branch) > .hmc-tree__row { padding-left: var(--control-h); }
+.hmc-js .hmc-tree__branch:not(.hmc-tree--open) > ul { display: none; }
+/* A plugin's part drawn open (pages.plugin_rows): a fold's box and caption, nothing to press. */
+.hmc-part { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised);
+  margin: 0 0 var(--space-3); }
+/* Parts of one page, open under their headings (menuweb.block). */
+.hmc-node .hmc-block { margin-bottom: var(--space-5); }
+.hmc-block > h2 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+.hmc-part__title { margin: 0; padding: var(--space-2) var(--space-3) 0; font-size: inherit; font-weight: 600; }
+.hmc-part > .fold-body { padding: var(--space-2) var(--space-3) var(--space-3); }
+/* At phone width a row is two lines, not a table to scroll: the title with its facts, then the field
+   and the buttons. A fact says its key in front of it, as the header row is gone. */
+@media (max-width: 720px) {
+  .hmc-scroll:has(> .hmc-rows) { overflow-x: visible; }
+  .hmc-rows, .hmc-rows tbody { display: block; }
+  .hmc-rows thead { display: none; }
+  .hmc-rows tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+    padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+  .hmc-rows tbody :is(th, td) { display: block; border: 0; padding: 0; }
+  .hmc-rows tbody th { flex: 1 1 60%; font-weight: 600; }
+  .hmc-rows tbody td:empty { display: none; }
+  .hmc-rows tbody td[data-key] { font-size: var(--text-xs); color: var(--text-muted); }
+  .hmc-rows tbody td[data-key]::before { content: attr(data-key) " "; color: var(--text-faint); }
+  .hmc-rows .hmc-edit { flex: 1 1 10rem; min-width: 0; }
+  .hmc-rows .hmc-row-acts { flex: 0 0 auto; margin-left: auto; }
+}
+
+.hmc-rule { border: 0; border-top: 1px solid var(--border); margin: var(--space-4) calc(-1 * var(--space-4)) var(--space-3); }
+
+/* Web access's network map: five columns on the board, the apps wide, the rest compact, each
+   column's rows centred under its heading so the few doors sit level with the apps they serve. */
+.rb.rb-map { grid-template-columns: minmax(0, .6fr) minmax(0, .7fr) minmax(0, 1.6fr) minmax(0, .9fr) minmax(0, .6fr);
+             gap: 16px 40px; }
+.rb-map .rb-col > h2 + .rb-node { margin-top: auto; }
+.rb-map .rb-col > .rb-node:last-child { margin-bottom: auto; }
+.rb-map .rb-name { overflow-wrap: break-word; }   /* "Home network" breaks between words, not inside one */
+/* a phone keeps the map readable and scrolls it sideways inside its own box, never the page */
+.hmc-netmap { overflow-x: auto; }
+/* The map's key: one short wire per tone, in the board's strokes. */
+.hmc-netmap-key { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-1); color: var(--text-muted); }
+.hmc-netmap-key li { display: flex; align-items: center; gap: var(--space-2); }
+.hmc-netmap-key .rb-wires { position: static; flex: 0 0 40px; width: 40px; height: 8px; }
+@media (max-width: 760px) {
+  .rb.rb-map { min-width: 760px; gap: 12px 24px; }
+}
+
+/* Settings › AI tokens › Spend per month (HMC#658): a bar per month per provider */
+.spend-card { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+.spend-card:last-child { border-bottom: 0; }
+.spend-card h3 { margin: 0; font-size: var(--text-md); }
+.spend { display: block; width: 100%; max-width: 32rem; height: auto; }
+.spend-bar { fill: var(--accent); }
+.spend-ax { fill: var(--text-faint); font-size: 11px; font-family: var(--font-ui); }
+.spend-card details { min-width: 0; overflow-x: auto; }
+.spend-figs { border-collapse: collapse; font-size: var(--text-sm); }
+.spend-figs th, .spend-figs td { padding: var(--space-1) var(--space-2); text-align: right; border-bottom: 1px solid var(--border); }
+.spend-figs th:first-child { text-align: left; }
+
+/* A routing rule's own page (pages.routing_page): its buttons sit in a wrapping row. */
+.rb-page .hmc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rb-page .hmc-actions form, .rb-page .hmc-actions button { margin: 0; }
+
+/* Apps: a row per app, its icon and name; the row opens the app's page. */
+.hmc-approw { min-height: 52px; }
+.hmc-approw__name { min-width: 0; overflow-wrap: anywhere; }
+.hmc-access > .hmc-access__name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+/* An address, a path or an image name breaks where it must, never past its box. */
+.hmc-breaks, .hmc-breaks code, .hmc-breaks a { overflow-wrap: anywhere; min-width: 0; }
+.hmc main :is(p, li) code { overflow-wrap: anywhere; }   /* in running text too, without a class of its own */
+.hmc-list > li > p { margin: 0 0 var(--space-4); }
+/* 16 px from a button to the button under it when a fold or a form stands between them */
+.hmc main .hmc-inline + details, .hmc main details.folditem + form { margin-top: var(--space-4); }
+/* a field and its button on one line sit 16 px apart once the line breaks */
+.hmc main form.hmc-inline:has(> :is(input:not([type="hidden"]), label)) { row-gap: var(--space-4); }
+/* Safari gives a time or a date field its own width and ignores the box it stands in. */
+.hmc main input:is([type="time"], [type="date"], [type="datetime-local"]) { min-width: 0; max-width: 100%; }
+@supports (-webkit-touch-callout: none) {
+  .hmc main input:is([type="time"], [type="date"], [type="datetime-local"]) { -webkit-appearance: none; appearance: none; }
+}
+@media (max-width: 760px) {
+  /* 16 px in every field a finger opens: Safari zooms the page into a smaller one. */
+  .hmc main :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"])) { font-size: var(--text-md) !important; }
+  /* what opens inside a table row is a finger's target too */
+  .hmc main :is(table, .hmc-why) summary { padding-block: 10px; }
+  .hmc-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hmc-filters > * { min-width: 0; }
+  .hmc-filters :is(input, select) { width: 100%; }
+  .hmc main input.rb-filter[type="search"] { height: var(--control-h); }
+  /* the map starts at its top on a phone: centred, its first columns stood below the screen */
+  .rb-map .rb-col > h2 + .rb-node { margin-top: 0; }
+}
+.hmc main .hmc-check + button[type="submit"] { margin-top: var(--space-4); }
+.hmc main #mg > .actions { margin-top: var(--space-5); }
+.hmc main .hmc-why > p { margin-top: 0; }

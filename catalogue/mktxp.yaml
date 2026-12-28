@@ -1,0 +1,31 @@
+product: mktxp
+title: Router metrics (mktxp)
+summary: MKTXP, the MikroTik router's interfaces, DHCP and firewall figures for the House dashboard.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no sign-in; it listens on the LAN only, never routed or tunnelled.
+  - Its routers are in its own `mktxp.conf` in the config volume, and each router's API username and password in a `credentials_file` beside it (YAML), written by hand, as it has no environment for them.
+blocked_by: null
+apps:
+  - name: mktxp
+    notes: github:akpw/mktxp
+    health: /
+    path: false
+    port: 49090
+    scrape: /metrics
+    # never a password in it: each router names its credentials_file, which is not listed
+    files: [config/mktxp.conf]
+    manifest:
+      image: ghcr.io/akpw/mktxp:2.2.0
+      # host network: the routers are LAN addresses, and its listen port is in _mktxp.conf
+      network: host
+      args: [mktxp, --cfg-dir, /mktxp, export]
+      env: {TZ: "{tz}"}
+      run_as: 10020
+      volumes:
+        - {name: config, mount: /mktxp}
+      limits: {memory: 128Mi, cpu: 300m}

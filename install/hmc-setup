@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""hmc-setup: the guided first run of an HMC host (docs/architecture.md).
+
+    podman run --rm $HMC_IMAGE tar -C /app/install -c . | tar -x   # hmc-setup and hmc-install
+    python3 hmc-setup                        # a page per answer, on this terminal
+    python3 hmc-setup --answers FILE.json    # the same pages headless, one key per page
+
+The host part is hmc-install, run with flags (the registry token in its environment, never
+argv); the HMC part is HMC's own setup API on the loopback port, the one the web setup posts
+to, so the terminal and the browser cannot set up a host differently. A second run shows
+/etc/hmc-install.env's answers, repairs the host, and on a host already set up goes straight to
+the declarations import and the summary.
+
+Answers keys: demo (true: a demo host, for good; then admin takes the passphrase only and every
+later key is left out), root, image, registry_token (or HMC_REGISTRY_TOKEN), access (local or cloudflare),
+origin, cloudflare_token (or HMC_CF_TOKEN), admin {handle,
+display, passphrase}, policy_passphrase, household {language, timezone}, location
+{country, city, zip, address, lat, lon}, alarm {token, chat}, openai_key, sizing {tier, ollama},
+apps [names], modules [names], declarations (a file path or the document). A key left out is a page skipped;
+image, origin and (to set up, or to import declarations) admin are required.
+
+HMC_IMAGE fills the image page, so the reference typed to fetch this file is not typed again.
+Python 3 stdlib only: it runs on the host's python3, before HMC exists. HMC_INSTALL_SYSROOT,
+HMC_SETUP_INSTALLER and HMC_SETUP_URL exist for tests/test_setup_tui.py only.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import textwrap
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+S = os.environ.get("HMC_INSTALL_SYSROOT", "")
+CONF = Path(S + "/etc/hmc-install.env")
+KEY_SHOWN = "/root/hmc-secrets-key.backup"   # hmc-install's KEY_BACKUP
+KEY_BACKUP = Path(S + KEY_SHOWN)
+INSTALLER = os.environ.get("HMC_SETUP_INSTALLER") or str(Path(__file__).resolve().with_name("hmc-install"))
+HMC = os.environ.get("HMC_SETUP_URL", "http://127.0.0.1:8144")   # hmc-install's loopback port
+SETTLE = 180   # seconds the summary waits for app work to land before planning again
+
+# The choices HMC's setup pages offer. The host has no HMC code to import them from, so
+# tests/test_setup_tui.py checks them equal to app/pages.py, app/models.py, app/catalogue.py and app/modules.py.
+LANGUAGES = ("en", "ru", "hy", "uk", "de", "fr", "es", "it")
+THEMES = ("auto",)   # light and dark follow the device (app/pages.py THEMES); no page asks
+TIERS = ("auto", "full", "light", "external", "off")
+APPS = ("hmtrip", "hmtree", "hmbi", "hmedia", "hmcrunchy", "hmchatops", "hmfin", "hmarchivist", "hmnews", "hmcards", "hmgames")
+ACCESS = ("local", "cloudflare")   # hmc-install's --access
+USES = ("production", "demo")      # demo is hmc-install's --demo
+MODULES = ("backup", "monitoring", "updates")
+TOTAL = 17
+
+
+class Stop(Exception):
+    """The run cannot go on: the message names the answer or the step."""
+
+
+def field(name, label, kind="text", choices=(), default=""):
+    return {"name": name, "label": label, "kind": kind, "choices": choices,
+            "default": False if kind == "check" else default}
+
+
+class Page:
+    def __init__(self, num, key, title, text="", fields=(), check=None, answers=None, back=True, make=None):
+        self.num, self.key, self.title, self.text = num, key, title, text
+        self.fields, self.check, self.back = list(fields), check, back
+        self.answers = answers     # answers file -> values; default: the key's object, or its scalar
+        self.make = make           # values -> an information page's body, made as it is reached
+        self.lines = []            # an information page's body, set before it is shown
+
+    def from_answers(self, a: dict) -> dict:
+        if self.answers:
+            return self.answers(a)
+        v = a.get(self.key)
+        if v is None:
+            return {}
+        if len(self.fields) == 1 and not isinstance(v, dict):
+            return {self.fields[0]["name"]: v}
+        if not isinstance(v, dict):
+            raise Stop(f"{self.key}: an object of {', '.join(f['name'] for f in self.fields)}")
+        return dict(v)
+
+
+# ------------------------------------------------------------ the pages
+
+def _root(v):
+    r = str(v.get("root") or "").rstrip("/")
+    return None if re.fullmatch(r"/[A-Za-z0-9._/-]+", r) else "an absolute path, like /srv/hm"
+
+
+def _image(v):
+    i = str(v.get("image") or "")
+    return None if re.fullmatch(r"[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+", i) \
+        else "required: <registry>/<repo>:<tag>"
+
+
+def _origin(v):
+    if v.get("access") not in ACCESS:
+        return f"access is one of {', '.join(ACCESS)}"
+    o = str(v.get("origin") or "").rstrip("/")
+    return None if re.fullmatch(r"https://[a-z0-9.-]+", o) else "required: https://<host>"
+
+
+def _admin(v):
+    if not v.get("handle") or not v.get("passphrase"):
+        return "required: a handle and a passphrase"
+    return None if v.get("again", v["passphrase"]) == v["passphrase"] else "the passphrases differ"
+
+
+def _policy(v):
+    p = v.get("policy_passphrase") or ""
+    return None if not p or len(p) >= 12 else "at least 12 characters, or empty to skip"
+
+
+def _registry(a):
+    return {"image": a.get("image") or "", "token": a.get("registry_token")
+            or os.environ.get("HMC_REGISTRY_TOKEN", "")}
+
+
+def _access(a):
+    return {"access": a.get("access") or "", "origin": a.get("origin") or "",
+            "token": a.get("cloudflare_token") or os.environ.get("HMC_CF_TOKEN", "")}
+
+
+def _edge(v):
+    host = v["origin"]["origin"].rstrip("/").removeprefix("https://")
+    if v["origin"]["access"] == "cloudflare":
+        return [f"hmc-install makes a Cloudflare tunnel and the DNS record for {host}.",
+                "HMC is then on the internet, with a public certificate, and this network does not",
+                "reach it directly. The setup code guards it until the administrator exists.",
+                "The API token is used for this run and not kept."]
+    return [f"Traefik answers on ports 80 and 443 with a self-signed certificate for {host}.",
+            "Browsers warn until they trust it."]
+
+
+def _extras(a):
+    loc, al = a.get("location") or {}, a.get("alarm") or {}
+    if not isinstance(loc, dict) or not isinstance(al, dict):
+        raise Stop("location, alarm: objects")
+    return {**{k: str(loc[k]) for k in loc}, "alarm_token": al.get("token", ""),
+            "alarm_chat": str(al.get("chat", "")), "openai_key": a.get("openai_key") or ""}
+
+
+def _apps(a):
+    names = a.get("apps") or []
+    if not isinstance(names, list) or not set(names) <= set(APPS):
+        raise Stop(f"apps: a list of names from {', '.join(APPS)}")
+    return {n: n in names for n in APPS}
+
+
+def _modules(a):
+    names = a.get("modules")
+    if names is None:
+        return {}
+    if not isinstance(names, list) or not set(names) <= set(MODULES):
+        raise Stop(f"modules: a list of names from {', '.join(MODULES)}")
+    return {n: n in names for n in MODULES}
+
+
+def _use(a):
+    if not isinstance(a.get("demo", False), bool):
+        raise Stop("demo: true or false")
+    return {"use": USES[a.get("demo", False)]}
+
+
+def _declarations(a):
+    d = a.get("declarations")
+    return {} if d is None else {"doc": d} if isinstance(d, dict) else {"path": str(d)}
+
+
+USE = Page(1, "use", "Production or demo", "A demo has one administrator and two people, demo1 and demo2, "
+           "whose password is public. Everything but the administrator's passphrase is set up for you, and "
+           "the host puts it all back to its start state every night. A demo cannot be turned into a "
+           "production HMC later.", [field("use", "This host is", "choice", USES, USES[0])],
+           lambda v: None if v.get("use") in USES else f"one of {', '.join(USES)}", answers=_use)
+ROOT = Page(2, "root", "Data root", "Where HMC keeps its data, config and backups. One directory; "
+            "hmc-install creates it.", [field("root", "Data root", default="/srv/hm")], _root)
+REGISTRY = Page(3, "image", "Registry and image",
+                "The HMC image this host runs. The read token (read:package) is needed only while "
+                "this host has no login for that registry; hmc-install gets it in its environment, "
+                "never on its command line, and keeps the login in /etc/containers/auth.json.",
+                [field("image", "Image"), field("token", "Read token", "secret")], _image,
+                answers=_registry)
+ORIGIN = Page(4, "origin", "Origin", "Who reaches HMC, and the address they open, https://<host>. "
+              "Local: devices on this network, where the name must resolve to this host. Cloudflare: "
+              "the internet, through a tunnel, with a name in your Cloudflare zone and an API token "
+              "with Account, Cloudflare Tunnel, Edit; Zone, DNS, Edit; Zone, Zone, Read.",
+              [field("access", "Access", "choice", ACCESS, "local"), field("origin", "Origin"),
+               field("token", "Cloudflare token", "secret")], _origin, answers=_access)
+EDGE = Page(5, "edge", "Edge", make=_edge)
+PREFLIGHT = Page(6, "preflight", "Preflight", answers=lambda a: {})
+KEY = Page(7, "secrets_key", "Secrets key", back=False, answers=lambda a: {})
+ADMIN = Page(8, "admin", "Administrator", "The first admin. The passphrase signs in to HMC; HMC "
+             "checks its length and what it may not contain.",
+             [field("handle", "Handle"), field("display", "Display name"),
+              field("passphrase", "Passphrase", "secret"), field("again", "Passphrase again", "secret")],
+             _admin)
+DEMO_ADMIN = Page(8, "admin", "Administrator", "The demo's administrator is called admin. Choose the "
+                  "passphrase; HMC checks its length.",
+                  [field("passphrase", "Passphrase", "secret"), field("again", "Passphrase again", "secret")],
+                  lambda v: _admin({**v, "handle": "admin"}))
+SIGNIN = Page(8, "admin", "Sign in", "This host is set up. Sign in as an admin to import "
+              "declarations.", [field("handle", "Handle"), field("passphrase", "Passphrase", "secret")],
+              _admin)
+POLICY = Page(9, "policy_passphrase", "Host policy", "The passphrase the agent asks before a host "
+              "change outside an app's grants. Empty skips the page; System, Host policy sets it later.",
+              [field("policy_passphrase", "Policy passphrase", "secret")], _policy)
+HOUSEHOLD = Page(10, "household", "Household", "Empty skips a value. Left and Right choose.",
+                 [field("language", "Language", "choice", ("",) + LANGUAGES),
+                  field("timezone", "Time zone (Area/City)")])
+EXTRAS = Page(11, "location", "Location, alarm, AI", "All optional: empty skips it. The alarm is a "
+              "Telegram bot token and chat; the AI key is OpenAI's.",
+              [field("country", "Country"), field("city", "City"), field("zip", "Postcode"),
+               field("address", "Address"), field("lat", "Latitude"), field("lon", "Longitude"),
+               field("alarm_token", "Alarm bot token", "secret"), field("alarm_chat", "Alarm chat id"),
+               field("openai_key", "OpenAI key", "secret")], answers=_extras)
+SIZING = Page(12, "sizing", "Sizing", "How much of the host local AI may use. Empty skips; auto "
+              "proposes from the host's memory and GPU.",
+              [field("tier", "Tier", "choice", ("",) + TIERS), field("ollama", "Ollama endpoint")])
+APPS_PAGE = Page(13, "apps", "Apps", "Space ticks an app; each one is installed from the catalogue "
+                 "after the setup.", [field(n, n, "check") for n in APPS], answers=_apps)
+MODULES_PAGE = Page(14, "modules", "Modules", "Space ticks a module; on installs its products from the "
+                    "catalogue after the setup, off hides its folds. None ticked: no module.",
+                    [field(n, n, "check") for n in MODULES], answers=_modules)
+RECOVERY = Page(15, "recovery", "Recovery code", back=False, answers=lambda a: {})
+DECL = Page(16, "declarations", "Declarations import", "A declarations document (JSON) from a "
+            "consumer repository. Its plan is shown before anything is applied. Empty skips.",
+            [field("path", "File")], answers=_declarations)
+DECL_PLAN = Page(16, "declarations_plan", "Declarations plan", answers=lambda a: {})
+SUMMARY = Page(17, "summary", "Summary", back=False, answers=lambda a: {})
+
+# A 400 from the setup API names its key first; the page that asked for it is shown again.
+ERROR_PAGE = {"policy_passphrase": POLICY, "household": HOUSEHOLD, "location": EXTRAS,
+              "alarm": EXTRAS, "openai_key": EXTRAS, "sizing": SIZING, "apps": APPS_PAGE,
+              "modules": MODULES_PAGE}
+
+
+# ------------------------------------------------------------ the two front ends
+
+class Headless:
+    headless = True
+
+    def __init__(self, answers: dict):
+        self.a = answers
+
+    def page(self, p: Page, values: dict, error):
+        if error:
+            raise Stop(f"{p.key}: {error}")
+        if p.lines:
+            print(f"hmc-setup: {p.title}")
+            for line in p.lines:
+                print(f"  {line}")
+        return {**values, **p.from_answers(self.a)} if p.fields else {}
+
+    def busy(self, text):
+        print(f"hmc-setup: {text}", flush=True)
+
+
+class Tui:
+    headless = False
+
+    def __init__(self, scr):
+        import curses
+        self.c, self.scr = curses, scr
+        scr.keypad(True)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+
+    def _put(self, y, x, text, attr=0):
+        h, w = self.scr.getmaxyx()
+        if 0 <= y < h and x < w - 1:
+            try:
+                self.scr.addstr(y, x, text[:w - 1 - x], attr)
+            except self.c.error:
+                pass
+
+    def _draw(self, p, vals, cur, error):
+        c, scr = self.c, self.scr
+        scr.clear()     # a whole repaint: every page's text reaches the terminal in one piece
+        h, w = scr.getmaxyx()
+        self._put(0, 0, f"HMC setup  {p.num}/{TOTAL}  {p.title}", c.A_BOLD)
+        y = 2
+        for line in textwrap.wrap(p.text, max(20, w - 2)):
+            self._put(y, 0, line)
+            y += 1
+        y += bool(p.text)
+        room = h - y - 4 - len(p.fields)
+        lines = p.lines if len(p.lines) <= room else [f"... {len(p.lines) - room + 1} lines above"] \
+            + p.lines[-(room - 1):]
+        for line in lines:
+            self._put(y, 0, line)
+            y += 1
+        width = max((len(f["label"]) for f in p.fields), default=0) + 2
+        for j, f in enumerate(p.fields):
+            v = vals[f["name"]]
+            shown = ("[x]" if v else "[ ]") if f["kind"] == "check" else \
+                "*" * len(v) if f["kind"] == "secret" else \
+                f"< {v or '(skip)'} >" if f["kind"] == "choice" else v
+            self._put(y, 0, f["label"].ljust(width))
+            self._put(y, width, shown + (" " if j == cur else ""), c.A_REVERSE if j == cur else 0)
+            y += 1
+        if error:
+            self._put(y + 1, 0, error, c.A_BOLD)
+        keys = ["Enter next" if p.fields else "Enter continue"]
+        if p.fields:
+            keys += ["Up/Down move", "Ctrl-U clear"]
+        if any(f["kind"] == "choice" for f in p.fields):
+            keys.append("Left/Right choose")
+        if any(f["kind"] == "check" for f in p.fields):
+            keys.append("Space tick")
+        if p.back:
+            keys.append("Esc back")
+        self._put(h - 1, 0, "  ".join(keys + ["Ctrl-C quit"]), c.A_DIM)
+        scr.refresh()
+
+    def page(self, p: Page, values: dict, error):
+        c = self.c
+        vals = {f["name"]: values.get(f["name"], f["default"]) for f in p.fields}
+        cur = 0
+        while True:
+            self._draw(p, vals, cur, error)
+            k = self.scr.get_wch()
+            f = p.fields[cur] if p.fields else None
+            if k in ("\n", "\r", c.KEY_ENTER):
+                if f and cur < len(p.fields) - 1:
+                    cur += 1
+                else:
+                    return vals
+            elif k == "\x1b":
+                if p.back:
+                    return None
+            elif not f:
+                continue
+            elif k in ("\t", c.KEY_DOWN):
+                cur = (cur + 1) % len(p.fields)
+            elif k in (c.KEY_UP, c.KEY_BTAB):
+                cur = (cur - 1) % len(p.fields)
+            elif f["kind"] == "choice" and k in (c.KEY_LEFT, c.KEY_RIGHT):
+                ch = f["choices"]
+                i = ch.index(vals[f["name"]]) if vals[f["name"]] in ch else 0
+                vals[f["name"]] = ch[(i + (1 if k == c.KEY_RIGHT else -1)) % len(ch)]
+            elif f["kind"] == "check":
+                if k == " ":
+                    vals[f["name"]] = not vals[f["name"]]
+            elif f["kind"] == "choice":
+                continue
+            elif k == "\x15":
+                vals[f["name"]] = ""
+            elif k in (c.KEY_BACKSPACE, "\x7f", "\b"):
+                vals[f["name"]] = vals[f["name"]][:-1]
+            elif isinstance(k, str) and k.isprintable():
+                vals[f["name"]] += k
+
+    def busy(self, text):
+        self.scr.clear()
+        self._put(0, 0, f"HMC setup  {text}", self.c.A_BOLD)
+        self.scr.refresh()
+
+
+# ------------------------------------------------------------ the steps
+
+def collect(ui, pages, values, start=0, error=None):
+    """Shows pages[start:] in turn; Esc goes a page back. Each page's answers land in
+    values[page.key]; one that fails its check is shown again with the reason."""
+    i = start
+    while i < len(pages):
+        p = pages[i]
+        if p.make:
+            p.lines = p.make(values)
+        got = ui.page(p, values.get(p.key, {}), error)
+        error = None
+        if got is None:
+            i = max(0, i - 1)
+            continue
+        values[p.key] = got
+        problem = p.check(got) if p.check else None
+        if problem:
+            error = problem
+            continue
+        i += 1
+
+
+def demo(v) -> bool:
+    return v["use"]["use"] == "demo"
+
+
+def installer(v, *flags):
+    env = dict(os.environ)
+    if v["image"].get("token"):
+        env["HMC_REGISTRY_TOKEN"] = v["image"]["token"]
+    env.pop("HMC_CF_TOKEN", None)
+    if v["origin"]["access"] == "cloudflare" and v["origin"].get("token"):
+        env["HMC_CF_TOKEN"] = v["origin"]["token"]
+    r = subprocess.run([INSTALLER, "--image", v["image"]["image"], "--origin",
+                        v["origin"]["origin"].rstrip("/"), "--root", v["root"]["root"].rstrip("/"),
+                        "--access", v["origin"]["access"],
+                        *(["--demo"] if demo(v) else []), *flags], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return r.returncode, (r.stdout + r.stderr).splitlines()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kw):
+        return None
+
+
+def call(method, path, body=None, token=None, timeout=300):
+    """(status, JSON answer) from HMC on loopback: no Origin, no cookie, so HMC's CSRF guard
+    sees a native client; the bearer is HMC's own sign-in."""
+    req = urllib.request.Request(HMC + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json",
+                                          **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as r:
+            status, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    except OSError as e:
+        raise Stop(f"HMC does not answer at {HMC}: {e}")
+    try:
+        return status, json.loads(raw) if raw else {}
+    except ValueError:
+        return status, {}
+
+
+def setup_code(out):
+    return next((m[1] for m in (re.search(r"setup code: ([0-9a-f-]+)", line) for line in out) if m), None)
+
+
+def setup_body(code, v):
+    if demo(v):
+        return {"code": code or "", "passphrase": v["admin"]["passphrase"]}
+    adm, ex = v["admin"], v.get("location", {})
+    body = {"code": code or "", "handle": adm["handle"], "display": adm.get("display") or adm["handle"],
+            "passphrase": adm["passphrase"]}
+    if v.get("policy_passphrase", {}).get("policy_passphrase"):
+        body["policy_passphrase"] = v["policy_passphrase"]["policy_passphrase"]
+    hh = {k: x for k, x in v.get("household", {}).items() if x}
+    if hh:
+        body["household"] = hh
+    loc = {k: ex[k] for k in ("country", "city", "zip", "address", "lat", "lon") if ex.get(k)}
+    if loc:
+        body["location"] = loc
+    if ex.get("alarm_token") or ex.get("alarm_chat"):
+        body["alarm"] = {"token": ex.get("alarm_token", ""), "chat": ex.get("alarm_chat", "")}
+    if ex.get("openai_key"):
+        body["openai_key"] = ex["openai_key"]
+    sz = v.get("sizing", {})
+    if sz.get("tier"):
+        body["sizing"] = {"tier": sz["tier"], **({"ollama": sz["ollama"]} if sz.get("ollama") else {})}
+    apps = [n for n in APPS if v.get("apps", {}).get(n)]
+    if apps:
+        body["apps"] = [{"name": n} for n in apps]
+    # The page answered sends its ticks, none included: a host whose setup sent nothing is read
+    # at the next start as one from before modules, and gets every module (2.36.0's TUI did)
+    if v.get("modules"):
+        body["modules"] = [n for n in MODULES if v["modules"].get(n)]
+    return body
+
+
+def plan_lines(changes):
+    todo = [c for c in changes if c["apply"]]
+    out = [f"{c['part']} {c['key']}: {c.get('from')} -> {c.get('to')}" for c in todo]
+    out += [f"{c['part']} {c['key']}: left alone ({c.get('why', 'not applied')})"
+            for c in changes if not c["apply"]]
+    return out or ["No changes."]
+
+
+def run(ui) -> tuple[list[str], bool]:
+    """The whole run: the summary's lines, and whether a step failed."""
+    have = {}
+    if CONF.is_file():
+        for line in CONF.read_text().splitlines():
+            k, _, x = line.partition("=")
+            have[k.strip()] = x.strip()
+    v = {"use": {"use": USES[have.get("DEMO") == "1"]}, "root": {"root": have.get("ROOT", "/srv/hm")}, "image": {"image": os.environ.get("HMC_IMAGE") or have.get("IMAGE", ""), "token": ""},
+         "origin": {"access": have.get("ACCESS") or "local", "origin": have.get("ORIGIN", ""), "token": ""}}
+    # A host that has HMC keeps what it is, so the question is asked only on a new one
+    host = [ROOT, REGISTRY, ORIGIN, EDGE] if have else [USE, ROOT, REGISTRY, ORIGIN, EDGE]
+    if ui.headless and ui.a.get("demo") is not None:
+        asked = USE.from_answers(ui.a)
+        if have and asked != v["use"]:
+            raise Stop(f"demo: this host is already installed as {v['use']['use']}, and that does not change")
+        v["use"] = asked
+    if ui.headless:   # a repair run may leave the host keys out: the kept answers stand
+        for p in (ROOT, REGISTRY, ORIGIN):
+            v[p.key] = {**v[p.key], **{k: x for k, x in p.from_answers(ui.a).items() if x}}
+            if p.check(v[p.key]):
+                raise Stop(f"{p.key}: {p.check(v[p.key])}")
+
+    # host pages, then hmc-install's dry run as the preflight
+    start = 0
+    while True:
+        if not ui.headless:
+            collect(ui, host, v, start)
+        ui.busy("hmc-install --dry-run")
+        rc, out = installer(v, "--dry-run")
+        PREFLIGHT.lines = out + ([] if rc == 0 else ["", "hmc-install refused this host or an answer; "
+                                                     "Esc goes back to the answers."])
+        if ui.headless and rc:
+            raise Stop("preflight: " + (out[-1] if out else f"hmc-install exited {rc}"))
+        if ui.page(PREFLIGHT, {}, None) is None or rc:
+            start = len(host) - 1
+            continue
+        break
+
+    ui.busy("hmc-install (this pulls the image; minutes on a first run)")
+    rc, out = installer(v)
+    if rc:
+        raise Stop("hmc-install failed:\n  " + "\n  ".join(out[-15:]))
+    code = setup_code(out)
+    version = next((m[1] for m in (re.search(r"HMC (\S+) at ", l) for l in out) if m), "?")
+    if KEY_BACKUP.exists():
+        KEY.lines = [f"hmc-install kept a copy of the secrets key at {KEY_SHOWN},",
+                     "readable by root only. Without it a backup cannot be restored on another host.", "",
+                     "Copy it into the password manager, then delete the file.",
+                     "The summary repeats this while the file is there."]
+        ui.page(KEY, {}, None)
+
+    status, _ = call("GET", "/_hmc/setup")
+    if status not in (200, 303):
+        raise Stop(f"HMC's setup page answered {status}")
+    fresh, steps, token = status == 200, None, None
+    if fresh:
+        pages = [DEMO_ADMIN] if demo(v) else [ADMIN, POLICY, HOUSEHOLD, EXTRAS, SIZING, APPS_PAGE, MODULES_PAGE]
+        if ui.headless and "admin" not in ui.a:
+            raise Stop("admin: required to set up this host ({handle, display, passphrase})")
+        start, error, renewed, ask = 0, None, False, True
+        while True:
+            if ask:
+                collect(ui, pages, v, start, error)
+            ask = True
+            if not code:   # a code printed by an earlier run is not kept: replace it, it is unused
+                ui.busy("hmc-install --new-setup-code")
+                rc, out = installer(v, "--new-setup-code")
+                code = setup_code(out)
+                if rc or not code:
+                    raise Stop("hmc-install --new-setup-code printed no setup code")
+            ui.busy("setting up HMC")
+            status, doc = call("POST", "/_hmc/setup/api", setup_body(code, v))
+            if status == 201:
+                steps = doc["steps"]
+                RECOVERY.lines = [doc["recovery_code"], "", "It signs in once when the passphrase is lost.",
+                                  "Write it down now: it is not shown again."]
+                ui.page(RECOVERY, {}, None)
+                break
+            if status == 403 and not renewed:
+                code, renewed, ask = None, True, False
+                continue
+            if status == 409:
+                fresh = False
+                break
+            err = doc.get("error") or f"HMC answered {status}"
+            if status != 400 or ui.headless:
+                raise Stop(f"setup: {err}")
+            p = ERROR_PAGE.get(re.split(r"[.:]", err, maxsplit=1)[0], pages[0])
+            start, error = pages.index(p), err
+
+    # declarations import, signed in as the admin
+    applied, after, error = None, None, None
+    while not demo(v):
+        collect(ui, [DECL], v, 0, error)
+        d, error = v.get("declarations", {}), None
+        if not d.get("doc") and not d.get("path"):
+            break
+        try:
+            doc = d.get("doc") or json.loads(Path(d["path"]).read_text())
+        except (OSError, ValueError) as e:
+            error = f"cannot read {d['path']}: {e}"
+        if not error and not token:
+            if not fresh:
+                if ui.headless and "admin" not in ui.a:
+                    raise Stop("admin: required to import declarations ({handle, passphrase})")
+                collect(ui, [SIGNIN], v)
+            while True:
+                status, ans = call("POST", "/_hmc/api/login",
+                                   {"user": v["admin"]["handle"], "passphrase": v["admin"]["passphrase"]})
+                if status == 200:
+                    token = ans["access_token"]
+                    break
+                if fresh or ui.headless:
+                    raise Stop(f"sign in: {ans.get('error') or status}")
+                collect(ui, [SIGNIN], v, 0, ans.get("error") or f"HMC answered {status}")
+        if not error:
+            status, ans = call("POST", "/_hmc/api/declarations/plan", doc, token)
+            error = None if status == 200 else ans.get("error") or f"HMC answered {status}"
+        if error:
+            if ui.headless:
+                raise Stop(f"declarations: {error}")
+            continue
+        DECL_PLAN.lines = plan_lines(ans["changes"]) + ["", "Enter applies the changes marked above; "
+                                                       "Esc goes back to the file."]
+        if ui.page(DECL_PLAN, {}, None) is None:
+            continue
+        ui.busy("applying declarations")
+        status, res = call("POST", "/_hmc/api/declarations/apply", doc, token)
+        if status != 200:
+            raise Stop(f"declarations: {res.get('error') or status}")
+        applied = f"applied: {len(res['applied'])}" + "".join(
+            f"; not started: {a} ({w})" for a, w in sorted(res["failed"].items()))
+        ui.busy("waiting for the apps to settle, then planning again")
+        deadline = time.monotonic() + SETTLE
+        while True:   # app work lands after the answer (web._apply_declarations)
+            status, ans = call("POST", "/_hmc/api/declarations/plan", doc, token)
+            left = [c for c in ans.get("changes", []) if c["apply"]] if status == 200 else None
+            if left == [] or time.monotonic() > deadline:
+                break
+            time.sleep(3)
+        after = "no changes" if left == [] else f"{len(left or [])} changes left" if left is not None \
+            else f"plan failed ({status})"
+        break
+
+    lines = [f"HMC {version} at {v['origin']['origin'].rstrip('/')}"]
+    lines += [f"{k}: {x}" for k, x in steps.items()] if steps else ["first setup: done before this run"]
+    if demo(v):
+        lines.append("demo: demo1 and demo2 sign in with demo@hmc; System, Demo sets when it starts over")
+    else:
+        lines.append(f"declarations: {applied}, plan after: {after}" if applied else "declarations: skipped")
+    if KEY_BACKUP.exists():
+        lines.append(f"secrets key backup still at {KEY_SHOWN}: move it into the password manager")
+    SUMMARY.lines = lines + ["", "Sign in at " + v["origin"]["origin"].rstrip("/") + "/_hmc/login"]
+    ui.page(SUMMARY, {}, None)
+    failed = any(str(x).startswith("failed") for x in (steps or {}).values()) \
+        or (applied is not None and after != "no changes")
+    return SUMMARY.lines, failed
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="hmc-setup", description=__doc__.split("\n")[0])
+    ap.add_argument("--answers", metavar="FILE.json", help="run headless from this file")
+    args = ap.parse_args()
+    try:
+        if args.answers:
+            try:
+                answers = json.loads(Path(args.answers).read_text())
+            except (OSError, ValueError) as e:
+                raise Stop(f"answers: {e}")
+            if not isinstance(answers, dict):
+                raise Stop("answers: a JSON object, one key per page")
+            _, failed = run(Headless(answers))
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise Stop("no terminal: pass --answers FILE.json")
+            try:
+                import curses
+            except ImportError:   # a package of its own on openSUSE, not in a minimal install
+                raise Stop("the pages need python3's curses (openSUSE: zypper install "
+                           "python3-curses), or run headless with --answers FILE.json")
+            os.environ.setdefault("ESCDELAY", "25")
+            lines, failed = curses.wrapper(lambda scr: run(Tui(scr)))
+            print("\n".join(f"hmc-setup: {line}" for line in lines if line))
+    except Stop as e:
+        print(f"hmc-setup: {e}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print("hmc-setup: stopped; run it again to carry on", file=sys.stderr)
+        sys.exit(130)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

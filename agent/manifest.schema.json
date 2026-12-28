@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hmc-agent/manifest",
+  "title": "HMC app manifest (docs/architecture.md, B1)",
+  "description": "What HMC declares for one app. The agent renders the kube YAML and the quadlet from it. There is no field for privileged mode or host PID; a host path, a device and the four host capabilities exist only for an app the operator's allow.json grants them to (S7a D4), and capabilities is a closed list: an unknown key is refused, so a privilege cannot be asked for by adding one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image"],
+  "if": {"required": ["tmpfs"], "properties": {"tmpfs": {"minItems": 1}}},
+  "then": {"required": ["limits"], "properties": {"limits": {"required": ["memory"]}},
+           "description": "G19: podman ignores emptyDir.sizeLimit, so limits.memory is the only bound on a tmpfs."},
+  "properties": {
+    "image": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._/:-]{0,199}(@sha256:[0-9a-f]{64})?$",
+      "description": "Full reference. Its registry prefix must be in allow.json `registries`."
+    },
+    "ports": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["container", "host"],
+        "properties": {
+          "container": {"type": "integer", "minimum": 1, "maximum": 65535},
+          "host": {"type": "integer", "minimum": 1025, "maximum": 65535,
+                   "description": "Below 1025 only for an app in allow.json `rootful`."},
+          "protocol": {"enum": ["tcp", "udp", "both"], "default": "tcp",
+                       "description": "tcp is rendered without the key, udp as UDP, both as a TCP and a UDP entry. One host port and protocol may appear once."}
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {"pattern": "^[A-Z_][A-Z0-9_]{0,63}$"},
+      "additionalProperties": {"type": "string", "maxLength": 4096}
+    },
+    "secrets": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"},
+      "description": "Env names whose values travel only in the apply request and land in a podman secret, never in the manifest file."
+    },
+    "volumes": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "Names distinct; mount paths distinct across volumes, shared and tmpfs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "mount"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                   "not": {"pattern": "^(tmpfs-[0-9]+|postgres|shared-.*|host-[0-9]+|dev-[0-9]+|hmc-trust)$"},
+                   "description": "A directory <root>/data/<app>/<name>, never a host path. fs.ensure makes the §14 layout (data, config, snapshots) and every declared name. tmpfs-<n> is the agent's own name for a memory volume, shared-<n> for a shared folder, host-<n> and dev-<n> for a granted host path and device."},
+          "mount": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{0,127}$"}
+        }
+      }
+    },
+    "readonly_root": {"type": "boolean", "default": false,
+                      "description": "securityContext.readOnlyRootFilesystem. Pair it with tmpfs for the paths the app writes."},
+    "tmpfs": {
+      "type": "array",
+      "maxItems": 2,
+      "description": "A memory emptyDir (medium Memory, sizeLimit <size_mb>Mi) mounted at `mount`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mount", "size_mb"],
+        "properties": {
+          "mount": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{0,127}$"},
+          "size_mb": {"type": "integer", "minimum": 1, "maximum": 4096}
+        }
+      }
+    },
+    "shared": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "Folders other apps also read (G18): volume shared-<name>, hostPath <root>/data/shared/<name>, mounted readOnly. The operator makes the folder; apply refuses when it is missing and the agent never creates or chowns it. Mount paths count with volumes and tmpfs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "mount", "readonly"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$"},
+          "mount": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{0,127}$"},
+          "readonly": {"const": true}
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Added beside drop: [ALL] on the app container and its sidecars (A8). The first five are what an entrypoint needs to chown its data and drop to its user; rootless, they act inside the hmapps subuid range. move carries them. The last four need the app's host grant in allow.json (S7a D4).",
+      "items": {"enum": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID",
+                         "DAC_READ_SEARCH", "FSETID", "SETFCAP", "SYS_ADMIN", "SYS_RAWIO"]}
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "S7a D4: host paths and devices, each exactly as allow.json's host.<app> grants it, for a rootful app only. A path granted ro must be mounted readonly. Volumes host-<n> and dev-<n>; apply refuses one missing on the host, and the agent never creates it.",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "mount", "readonly"],
+            "properties": {
+              "path": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{0,127}$"},
+              "mount": {"type": "string", "pattern": "^/[A-Za-z0-9._/-]{0,127}$"},
+              "readonly": {"type": "boolean"}
+            }
+          }
+        },
+        "devices": {
+          "type": "array",
+          "maxItems": 2,
+          "uniqueItems": true,
+          "description": "Mounted at the same path as a CharDevice.",
+          "items": {"type": "string", "pattern": "^/dev/[a-z0-9][a-z0-9/_-]{0,63}$"}
+        },
+        "podman_socket": {
+          "type": "boolean",
+          "description": "HMC#231: the podman API socket of the store the app runs in (the apps' user's when rootless, root's when rootful) at /run/podman/podman.sock, with podman_socket: true in its host grant. The one host grant a rootless app may hold: it gives no more than that store's user."
+        }
+      }
+    },
+    "args": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "The app container's arguments, replacing the image's CMD (never its ENTRYPOINT). S7a: a third-party image is configured by them.",
+      "items": {"type": "string", "minLength": 1, "maxLength": 256}
+    },
+    "host_names": {
+      "type": "array",
+      "maxItems": 4,
+      "description": "DNS names that resolve to this host inside the pod (hostAliases), for an app that asks HMC's public name itself, such as an OIDC discovery. Refused on host network.",
+      "items": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"}
+    },
+    "sidecars": {
+      "type": "array",
+      "maxItems": 2,
+      "description": "More containers of the app's own image, rendered after app and before postgres and tunnel. Image, env, secret, securityContext and the mount list are the app's; no ports, no limits. A mount whose volume is in readonly (and every shared mount) is readOnly.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "command"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                   "not": {"enum": ["app", "postgres", "tunnel"]}},
+          "command": {"type": "array", "minItems": 1, "maxItems": 16,
+                      "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+          "probe": {"$ref": "#/properties/probe"},
+          "readonly": {"type": "array", "items": {"type": "string"},
+                       "uniqueItems": true,
+                       "description": "Names from volumes."}
+        }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exec"],
+      "description": "livenessProbe exec. It runs inside the unprivileged container, so it grants nothing the image does not already have.",
+      "properties": {
+        "exec": {"type": "array", "minItems": 1, "maxItems": 8,
+                 "items": {"type": "string", "minLength": 1, "maxLength": 256}},
+        "initial_delay": {"type": "integer", "minimum": 0, "maximum": 3600, "default": 10},
+        "period": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 30},
+        "timeout": {"type": "integer", "minimum": 1, "maximum": 300, "default": 10},
+        "failures": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "resources.limits on the container.",
+      "properties": {
+        "memory": {"type": "string", "pattern": "^[0-9]{1,5}(Mi|Gi)$"},
+        "cpu": {"type": "string", "pattern": "^[0-9]{1,5}m$"}
+      }
+    },
+    "run_as": {"type": "integer", "minimum": 0, "maximum": 65535,
+               "description": "Container uid and gid. 0 only for a rootless app with host.podman_socket (HMC#231): the socket's owner is uid 0 inside its pod. Otherwise never 0: root inside is not offered."},
+    "network": {"enum": ["bridge", "host"], "default": "bridge",
+                "description": "host only for an app in allow.json `host_network`."},
+    "rootful": {"type": "boolean", "default": false,
+                "description": "true only for an app in allow.json `rootful`."},
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"postgres": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version"],
+        "properties": {"version": {"type": "string", "pattern": "^1[3-9]$"}},
+        "description": "A postgres container in the app's pod, data in <root>/data/<app>/postgres. Needs PGPASSWORD in secrets and postgres_image in allow.json. `shared` is reserved (not in S6)."
+      },
+      "tunnel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "description": "A cloudflared connector in the app's pod (S6 Part E). Image from allow.json cloudflared_image, default docker.io/cloudflare/cloudflared:latest; TUNNEL_TOKEN in its own secret <app>-tunnel, sent as the apply request's tunnel_token. HMC creates the tunnel, its ingress and DNS."
+      },
+      "hmc_key": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["env"],
+        "properties": {"env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,62}_HMC_APP_KEY$"}},
+        "description": "The app's HMC app key (contract 1.65 §4 App state), in its own secret <app>-hmc under `env`, sent as the apply request's app_key. HMC mints a new one at every Update."
+      }},
+      "description": "Per-app resources (S6 Parts D and E)."
+    }
+  }
+}

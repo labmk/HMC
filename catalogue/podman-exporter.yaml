@@ -1,0 +1,35 @@
+product: podman-exporter
+title: Container metrics (podman-exporter)
+summary: "The state and use of the apps' containers, for the Infrastructure dashboard."
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no sign-in; it listens on the LAN only, never routed or tunnelled.
+  - It holds the podman API of the apps' user, so it could start or stop any app HMC runs rootless.
+  - It sees the rootless apps only; a rootful one (Backups) is in root's store, which it does not read.
+blocked_by: null
+apps:
+  # HMC#231. Scraped while HMC itself is monitored: the Infrastructure dashboard draws its
+  # Containers row once podman_container_state appears
+  - name: podmanexporter
+    notes: github:containers/prometheus-podman-exporter
+    health: /
+    path: false
+    port: 9882
+    scrape: /metrics
+    manifest:
+      image: quay.io/navidys/prometheus-podman-exporter:v2.1.0
+      ports: [{container: 9882, host: 9882}]
+      args: [--collector.enable-all, "--web.listen-address=:9882"]
+      env:
+        TZ: "{tz}"
+        CONTAINER_HOST: unix:///run/podman/podman.sock
+      # the socket is the apps' user's; inside this rootless pod that user is uid 0, and the
+      # image's own user (nobody) is refused by it (hm's monitor pod, the same finding)
+      run_as: 0
+      readonly_root: true
+      host: {podman_socket: true}
+      limits: {memory: 256Mi, cpu: 500m}

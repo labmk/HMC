@@ -1,0 +1,67 @@
+product: logs
+title: Logs (Loki)
+summary: Every container's and host service's log lines, searchable in Grafana for 30 days.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - Loki and the collector have no sign-in; they listen on the LAN only, read through Grafana.
+  - The collector reads the whole host journal read-only, every app's lines among it.
+blocked_by: null
+apps:
+  # HMC#680. Order: Loki first, so the collector's first batch has somewhere to go.
+  - name: loki
+    notes: github:grafana/loki
+    health: /ready
+    path: false
+    port: 3100
+    files: [config/config.yaml]
+    manifest:
+      image: docker.io/grafana/loki:3.7.11
+      network: host
+      args: [-config.file=/etc/loki/config.yaml]
+      env: {TZ: "{tz}"}
+      run_as: 10020
+      readonly_root: true
+      volumes:
+        - {name: config, mount: /etc/loki}
+        - {name: data, mount: /loki}
+      # the image has no shell and no wget; loki asks its own /ready on 3100
+      probe: {exec: [/usr/bin/loki, -health]}
+      limits: {memory: 1Gi, cpu: 1000m}
+  - name: alloy
+    notes: github:grafana/alloy
+    health: /-/ready
+    path: false
+    port: 12345
+    files: [config/config.alloy]
+    manifest:
+      image: docker.io/grafana/alloy:v1.23.0
+      # host paths are a rootful grant only (S7a D4); the process itself runs as nobody
+      rootful: true
+      network: host
+      args:
+        - run
+        - --server.http.listen-addr=0.0.0.0:12345
+        - --storage.path=/var/lib/alloy
+        - /etc/alloy/config.alloy
+      env: {TZ: "{tz}"}
+      run_as: 65534
+      readonly_root: true
+      # the journal is root:systemd-journal 0640 and that group's id differs per distribution;
+      # reading past the mode is all nobody needs
+      capabilities: [DAC_READ_SEARCH]
+      volumes:
+        - {name: config, mount: /etc/alloy}
+        # the journal cursor: without it a restart sends the last hour again
+        - {name: data, mount: /var/lib/alloy}
+      host:
+        paths:
+          # a directory: the agent grants host directories only, and the journal reader needs
+          # no /etc/machine-id (it opens every machine's directory under this one)
+          - {path: /var/log/journal, mount: /var/log/journal, readonly: true}
+      # no curl or wget in the image; bash's /dev/tcp asks /-/ready
+      probe: {exec: [bash, -c, "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]}
+      limits: {memory: 512Mi, cpu: 500m}

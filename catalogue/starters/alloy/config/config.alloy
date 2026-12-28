@@ -1,0 +1,69 @@
+// HMC's starter (catalogue/starters/, HMC#680): the host journal, every container's lines among
+// it (podman's journald log driver), sent to Loki over OTLP.
+loki.source.journal "host" {
+  path          = "/var/log/journal"
+  max_age       = "1h"
+  relabel_rules = loki.relabel.journal.rules
+  forward_to    = [otelcol.receiver.loki.journal.receiver]
+  labels        = {job = "journal"}
+}
+
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal_container_name"]
+    target_label  = "service_name"
+  }
+  rule {
+    source_labels = ["service_name", "__journal__systemd_unit"]
+    separator     = ";"
+    regex         = ";(.+)"
+    target_label  = "service_name"
+  }
+  // podman's healthcheck units, one line a probe and nothing to read
+  rule {
+    source_labels = ["service_name"]
+    regex         = "[0-9a-f]{64}-[0-9a-f]+\\.service"
+    action        = "drop"
+  }
+  rule {
+    source_labels = ["__journal__hostname"]
+    target_label  = "host"
+  }
+}
+
+otelcol.receiver.loki "journal" {
+  output { logs = [otelcol.processor.transform.journal.input] }
+}
+
+// A Loki label arrives as a log attribute; Loki indexes resource attributes, service.name first.
+otelcol.processor.transform "journal" {
+  error_mode = "ignore"
+  log_statements {
+    context    = "log"
+    statements = [
+      `set(resource.attributes["service.name"], attributes["service_name"])`,
+      `set(resource.attributes["host.name"], attributes["host"])`,
+      `delete_key(attributes, "service_name")`,
+      `delete_key(attributes, "host")`,
+    ]
+  }
+  output { logs = [otelcol.processor.batch.out.input] }
+}
+
+// Apps that speak OTLP themselves (<APP>_OTLP_ENDPOINT) post here.
+otelcol.receiver.otlp "apps" {
+  http { endpoint = "0.0.0.0:4318" }
+  output { logs = [otelcol.processor.batch.out.input] }
+}
+
+otelcol.processor.batch "out" {
+  output { logs = [otelcol.exporter.otlphttp.loki.input] }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://127.0.0.1:3100/otlp"
+    tls { insecure = true }
+  }
+}

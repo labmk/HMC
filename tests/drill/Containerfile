@@ -1,0 +1,6 @@
+FROM docker.io/library/python:3.13-slim-trixie
+ENV PYTHONUNBUFFERED=1
+COPY server.py /server.py
+USER 1000
+EXPOSE 8080
+CMD ["python3", "/server.py"]

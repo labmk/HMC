@@ -1,0 +1,69 @@
+product: files
+title: Files
+summary: Browse, upload and download the house's synced folders from a browser.
+tile: true
+# the tile's drawing on Home and in the App Store, app/static/icon-<style>-files.svg in every
+# style (app/iconset.py); without `icon` the tile shows a letter
+icon: files
+# FileBrowser has no link back to HMC: its tile opens it under HMC's bar
+frame: true
+deploy: true
+signin:
+  kind: oidc
+  redirect: /api/auth/oidc/callback
+  client_id: FILEBROWSER_OIDC_CLIENT_ID
+  client_secret: FILEBROWSER_OIDC_CLIENT_SECRET
+  # FileBrowser sends neither PKCE nor a nonce (backend/internal/web/oidc.go, through 2.2.1-beta);
+  # without this HMC refuses its login and FileBrowser then redeems an empty code (invalid_grant)
+  pkce: false
+# admins only: HMC shows the tile and issues a sign-in code to an admin alone, and the config's
+# userGroups lets only the `admin` group in, so a person who is not one has no way past either
+people: admins
+cannot:
+  - FileBrowser has no password login here; a person HMC does not call an admin cannot sign in.
+  - A file it creates belongs to Resilio's user, so a folder of any other owner may be unreadable to it.
+  - A folder added in its settings applies at the next update, not at once.
+blocked_by: null
+apps:
+  - name: files
+    notes: github:gtsteffaniak/filebrowser
+    # the API's own health route, under the base path (`/<app>` + this)
+    health: /api/health
+    path: true
+    port: 8084
+    admin_page: "{public}/"
+    # config.yaml: the product's settings, starter included; mounts: the folders a person added
+    files: [data/config.yaml, data/mounts]
+    mounts:
+      file: data/mounts
+      config: data/config.yaml
+      under: /srv
+      roots: ["{root}/data", /mnt, /media]
+    manifest:
+      # docker.io/gtstef/filebrowser is the product's Docker Hub repository (its README links it);
+      # the same image is ghcr.io/gtsteffaniak/filebrowser. Pinned to a stable release, never a moving tag.
+      image: docker.io/gtstef/filebrowser:2.1.0-stable
+      # a host folder (Resilio's tree) is granted to a rootful app only (agent/grants.json)
+      rootful: true
+      # Resilio's container user (uid 1000) is host uid 887431 under hmapps's subuid range on homesrv,
+      # and its tree is 0770 to that user: running as it keeps what FileBrowser writes Resilio's own.
+      # Another host's uid differs: set run_as in Deployment settings there.
+      run_as: 887431
+      ports: [{container: 8080, host: 8084}]
+      env:
+        TZ: "{tz}"
+        FILEBROWSER_CONFIG: /home/filebrowser/data/config.yaml
+        # the sign-in discovery asks HMC's own name, which the pod must resolve to this host (the
+        # agent's host_names, set by HMC for a manifest that names {origin}); the product ignores this
+        HMC_ORIGIN: "{origin}"
+      secrets: [FILEBROWSER_OIDC_CLIENT_ID, FILEBROWSER_OIDC_CLIENT_SECRET]
+      volumes:
+        - {name: data, mount: /home/filebrowser/data}
+      host:
+        paths:
+          - {path: "{root}/data/resilio/data", mount: /srv/resilio, readonly: false}
+      probe: {exec: [curl, -fsS, -o, /dev/null, "http://127.0.0.1:8080/files/api/health"], initial_delay: 20, timeout: 5}
+      limits: {memory: 512Mi, cpu: 1000m}
+    setup:
+      script: files.setup.sh
+      run: [sh, -c, "{script}"]

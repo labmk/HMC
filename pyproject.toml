@@ -1,0 +1,20 @@
+[project]
+name = "hmc"
+version = "0.0.0"   # the real number is VERSION (hmkit guardrails §8b)
+description = "HMC: the governance layer of the hm apps. Sign-in, registry, People."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "cryptography>=42",   # Ed25519 signing of hm-access/1 tokens (app/tokens.py)
+    "pyyaml>=6",          # take over reads a hand manifest, safe_load only (app/convert.py)
+    "httpx[http2]",       # Apple's push service speaks HTTP/2 only (app/push.py)
+    "webauthn==2.2.0",    # passkeys at sign-in (app/passkeys.py); the version hmedia pins
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-xdist", "httpx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

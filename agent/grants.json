@@ -1,0 +1,112 @@
+{
+  "registries": [
+    "code.forgejo.org/forgejo/runner",
+    "codeberg.org/forgejo/forgejo",
+    "docker.io/grafana/alloy",
+    "docker.io/grafana/grafana",
+    "docker.io/grafana/loki",
+    "docker.io/gtstef/filebrowser",
+    "docker.io/library/mongo",
+    "docker.io/ollama/ollama",
+    "docker.io/prom/blackbox-exporter",
+    "docker.io/prom/node-exporter",
+    "docker.io/prom/prometheus",
+    "docker.io/prometheuscommunity/smartctl-exporter",
+    "docker.io/vaultwarden/server",
+    "ghcr.io/akpw/mktxp",
+    "ghcr.io/dmunozv04/isponsorblocktv",
+    "ghcr.io/nicotsx/zerobyte",
+    "ghcr.io/unpoller/unpoller",
+    "lscr.io/linuxserver/resilio-sync",
+    "lscr.io/linuxserver/unifi-network-application",
+    "quay.io/navidys/prometheus-podman-exporter"
+  ],
+  "rootful": [
+    "alloy",
+    "bckp",
+    "files",
+    "nodeexporter",
+    "smartctl"
+  ],
+  "host_network": [
+    "alloy",
+    "blackbox",
+    "grafana",
+    "loki",
+    "mktxp",
+    "nodeexporter",
+    "prometheus",
+    "unpoller",
+    "wifi",
+    "wifidb"
+  ],
+  "host": {
+    "alloy": {
+      "paths": {
+        "/var/log/journal": "ro"
+      },
+      "devices": [],
+      "capabilities": [
+        "DAC_READ_SEARCH"
+      ]
+    },
+    "bckp": {
+      "paths": {
+        "/": "ro",
+        "{root}/data/backups": "rw",
+        "{root}/data/restore": "rw"
+      },
+      "devices": [
+        "/dev/fuse"
+      ],
+      "capabilities": [
+        "DAC_READ_SEARCH",
+        "FSETID",
+        "SETFCAP",
+        "SYS_ADMIN"
+      ]
+    },
+    "ci": {
+      "paths": {},
+      "devices": [],
+      "capabilities": [],
+      "podman_socket": true
+    },
+    "files": {
+      "paths": {
+        "{root}/data/resilio/data": "rw"
+      },
+      "devices": [],
+      "capabilities": [],
+      "roots": {
+        "{root}/data": "rw",
+        "/mnt": "rw",
+        "/media": "rw"
+      }
+    },
+    "nodeexporter": {
+      "paths": {
+        "/": "ro"
+      },
+      "devices": [],
+      "capabilities": []
+    },
+    "podmanexporter": {
+      "paths": {},
+      "devices": [],
+      "capabilities": [],
+      "podman_socket": true
+    },
+    "smartctl": {
+      "paths": {},
+      "devices": [
+        "/dev/sda",
+        "/dev/nvme0"
+      ],
+      "capabilities": [
+        "SYS_ADMIN",
+        "SYS_RAWIO"
+      ]
+    }
+  }
+}

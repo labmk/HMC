@@ -1,0 +1,19 @@
+# hmc-agent: HMC's root host service (docs/architecture.md). Installed by hmc-install,
+# replaced by HMC's self-update (install_agent). Not a container on purpose (§14):
+# it is the one thing that may run podman and systemctl as root for HMC.
+[Unit]
+Description=hmc-agent (HMC host operations, closed verbs)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/hmc-agent/hmc_agent.py
+# No RuntimeDirectory=: the agent makes /run/hmc-agent itself (root:hmc-agent 0750) and keeps it
+# across restarts, because HMC's pod has it bind-mounted. With systemd owning it, every start
+# (and every ExecStopPost) chowned what was inside from init_t; on an SELinux host the agent's
+# socket is container_file_t, so that was denied and the agent never came back after its first
+# restart: every self-update on the testbox VM ended there (HMC 1.35.2, 2026-10-09).
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

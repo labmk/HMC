@@ -1,0 +1,7 @@
+.git
+data
+tests
+# The image runs the load check from HMC (Dockerfile COPY); the rest of tests/ stays out.
+!tests/load/loadrun.py
+**/__pycache__
+.pytest_cache

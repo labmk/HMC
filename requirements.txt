@@ -1,0 +1,8 @@
+# What HMC needs, as ranges. requirements.lock pins the exact set the image installs.
+fastapi
+uvicorn[standard]
+python-multipart
+cryptography
+pyyaml
+webauthn==2.2.0
+httpx[http2]

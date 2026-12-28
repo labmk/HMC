@@ -1,0 +1,50 @@
+/* hm design tokens: TRON theme (2026-09-26)
+ * CANONICAL COPY: hmkit/design/tron.css. Optional, vendored byte-identical like
+ * tokens.css and checked by `tools/design-check`.
+ *
+ * A third palette beside light and dark, in the spirit of Grafana's Tron: near
+ * black navy surfaces, cyan as the one accent, borders tinted with it. Chosen
+ * with `data-theme="tron"` on <html>, which HMC sets from the household ref
+ * `hm/theme`.
+ *
+ * LOAD IT AFTER tokens.css. Under a dark system preference tokens.css applies
+ * `:root:not([data-theme="light"])`, which also matches tron at the SAME
+ * specificity (0,2,0) as the block below; source order is what lets tron win.
+ *
+ * It restates EVERY theme token the dark block sets, never a subset: a token
+ * left out falls through to light or dark depending on the viewer's system
+ * setting, so one page would be half tron on one phone and whole on another.
+ */
+
+:root[data-theme="tron"] {
+  color-scheme: dark;
+  --base-0: #02060a;
+  --base-1: #050c12;
+  --base-2: #0a1620;
+  --base-3: #10222e;
+  --base-4: #173444;
+  --bg:           var(--base-1);
+  --bg-raised:    var(--base-2);
+  --bg-sunken:    var(--base-0);
+  --bg-hover:     var(--base-3);
+  --bg-active:    var(--base-4);
+  --border:       #0f3a48;
+  --border-strong:#1a5a6c;
+  --text:         #d6f6ff;
+  --text-muted:   #9ccfdc;
+  --text-faint:   #7aafbe;
+  --accent:       #00e5ff;
+  --accent-ink:   #02060a;
+  --accent-text:  #33ecff;
+  --accent-quiet: #03323a;
+  --success:      #2ee6a0;
+  --warning:      #ffd23f;
+  --danger:       #ff5a76;
+  --tone-a: #5cc8ff;  --tint-a: #0b2233;
+  --tone-b: #ffb454;  --tint-b: #2a1d08;
+  --tone-c: #c792ff;  --tint-c: #1f1433;
+  --tone-d: #3ff0b0;  --tint-d: #082a20;
+  --tone-e: #8fb3c0;  --tint-e: #14222a;
+  --shadow-1: 0 0 0 1px rgba(0,229,255,.10), 0 1px 3px rgba(0,0,0,.6);
+  --shadow-2: 0 0 18px rgba(0,229,255,.16), 0 6px 24px rgba(0,0,0,.7);
+}

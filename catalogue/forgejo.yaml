@@ -1,0 +1,61 @@
+product: forgejo
+title: Git forge (Forgejo)
+summary: The house's git forge and image registry.
+tile: true
+# Operator, 2026-10-31 (HMC#317): Forgejo moves under the catalogue, in an agreed maintenance
+# window. The 2026-10-10 reason against it still holds and is why this entry is careful: the forge
+# holds HMC's own repository and image registry, so a forge that fails to start leaves HMC
+# unable to pull a fix. The pin below names a full version, or no newer one could be told from
+# it (a bare `11` floats); an update is the admin's choice of tag, made with the data directory backed up first (docs/operations.md).
+deploy: true
+# Its own sign-in, not HMC's OIDC: Forgejo is served on its own host (the forge), not under
+# /forge/ on HMC's origin, and every git remote, image reference and CI runner names that
+# host. The catalogue's OIDC client is built for an app on HMC's origin (`{public}`), and
+# Forgejo reads an OAuth source from its database, not its environment.
+signin:
+  kind: own
+people: onoff
+cannot:
+  - Forgejo keeps its own login and its own users; HMC decides who sees the tile, not who can sign in.
+  - Served on its own host (the forge), routed by the house's Traefik, not under HMC's address.
+  - git over HTTPS uses a per-person access token.
+blocked_by: null
+apps:
+  - name: forge
+    notes: https://codeberg.org/forgejo/forgejo/releases
+    health: /api/healthz
+    path: false
+    port: 3300
+    admin_page: "{lan}/-/admin"
+    manifest:
+      image: codeberg.org/forgejo/forgejo:17.0.5
+      ports: [{container: 3000, host: 3300}]
+      env:
+        TZ: "{tz}"
+        # the entrypoint chowns /data to this uid and drops to it (agent A8)
+        USER_UID: "10130"
+        USER_GID: "10130"
+        FORGEJO__SERVER__PROTOCOL: http
+        FORGEJO__SERVER__HTTP_PORT: "3000"
+        FORGEJO__SERVER__ROOT_URL: "https://forge.{zone}/"
+        FORGEJO__SERVER__DOMAIN: "forge.{zone}"
+        FORGEJO__SERVER__SSH_DOMAIN: "forge.{zone}"
+        FORGEJO__SERVER__START_SSH_SERVER: "false"
+        FORGEJO__SERVER__DISABLE_SSH: "true"
+        FORGEJO__SERVER__SSH_CREATE_AUTHORIZED_KEYS: "false"
+        FORGEJO__SERVER__OFFLINE_MODE: "true"
+        FORGEJO__SERVER__LANDING_PAGE: login
+        FORGEJO__DATABASE__DB_TYPE: sqlite3
+        FORGEJO__SECURITY__INSTALL_LOCK: "true"
+        FORGEJO__SERVICE__DISABLE_REGISTRATION: "true"
+        FORGEJO__SERVICE__REQUIRE_SIGNIN_VIEW: "true"
+        FORGEJO__REPOSITORY__DEFAULT_PRIVATE: "true"
+        FORGEJO__OPENID__ENABLE_OPENID_SIGNIN: "false"
+        FORGEJO__ACTIONS__ENABLED: "true"
+        FORGEJO__LOG__LEVEL: Info
+        SSH_LISTEN_PORT: "2222"
+      capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+      volumes:
+        - {name: data, mount: /data}
+      probe: {exec: [curl, -fsS, -o, /dev/null, "http://127.0.0.1:3000/api/healthz"], initial_delay: 30, timeout: 5}
+      limits: {memory: 1Gi, cpu: 1000m}

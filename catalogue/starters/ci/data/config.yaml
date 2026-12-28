@@ -1,0 +1,25 @@
+# Forgejo runner config (catalogue/ci.yaml). Registration writes runner.file through the app's
+# setup form; the labels live there too, so they are not repeated here.
+log:
+  level: info
+  job_level: info
+runner:
+  file: /data/.runner
+  capacity: 1
+  timeout: 30m
+  shutdown_timeout: 5m
+  insecure: false
+  fetch_timeout: 5s
+  fetch_interval: 2s
+cache:
+  enabled: false
+container:
+  # `podman` is the default network of every podman store; a job reaches the forge's LAN
+  # address from it (measured on homesrv's apps store, 2026-11-09).
+  network: podman
+  privileged: false
+  valid_volumes: []
+  docker_host: unix:///run/podman/podman.sock
+  force_pull: false
+host:
+  workdir_parent:

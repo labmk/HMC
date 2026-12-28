@@ -1,0 +1,42 @@
+product: unpoller
+title: Wi-Fi metrics (unpoller)
+summary: UniFi Poller, the access points', switches' and clients' figures from the Wi-Fi controller.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no sign-in; it listens on the LAN only, never routed or tunnelled.
+  - It signs in to the Wi-Fi controller as a read-only user made there by hand; HMC holds its password, not the user.
+blocked_by: null
+apps:
+  - name: unpoller
+    notes: github:unpoller/unpoller
+    health: /
+    path: false
+    port: 9130
+    scrape: /metrics
+    manifest:
+      image: ghcr.io/unpoller/unpoller:v5.12.0
+      # host network: the controller (Wi-Fi controller entry) is on this host's 8443
+      network: host
+      env:
+        TZ: "{tz}"
+        UP_INFLUXDB_DISABLE: "true"
+        UP_POLLER_DEBUG: "false"
+        UP_UNIFI_DYNAMIC: "false"
+        UP_PROMETHEUS_HTTP_LISTEN: 0.0.0.0:9130
+        UP_PROMETHEUS_NAMESPACE: unpoller
+        UP_UNIFI_CONTROLLER_0_URL: https://127.0.0.1:8443
+        UP_UNIFI_CONTROLLER_0_USER: mon
+        UP_UNIFI_CONTROLLER_0_SAVE_ALARMS: "true"
+        UP_UNIFI_CONTROLLER_0_SAVE_ANOMALIES: "true"
+        UP_UNIFI_CONTROLLER_0_SAVE_DPI: "true"
+        UP_UNIFI_CONTROLLER_0_SAVE_EVENTS: "true"
+        UP_UNIFI_CONTROLLER_0_SAVE_IDS: "true"
+        UP_UNIFI_CONTROLLER_0_SAVE_SITES: "true"
+      secrets: [UP_UNIFI_CONTROLLER_0_PASS]
+      run_as: 10020
+      probe: {exec: [/usr/bin/unpoller, --version]}
+      limits: {memory: 256Mi, cpu: 500m}

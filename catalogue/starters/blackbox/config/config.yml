@@ -1,0 +1,12 @@
+# HMC's starter (catalogue/starters/): the module hmc-probe asks for. 401 and 403 count as up:
+# an app that answers its own sign-in is alive.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 15s
+    http:
+      method: GET
+      preferred_ip_protocol: "ip4"
+      valid_status_codes: [200, 401, 403]
+      tls_config:
+        insecure_skip_verify: true

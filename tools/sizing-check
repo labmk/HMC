@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""sizing-check: the running host against app/sizing-grades.txt (HMC#258). Runs on homesrv as root.
+
+Every running `<app>-app` container, in every podman store (root's and each service user's), and
+HMC's own `hmc-hmc`: it has a row, its memory limit is the grade's, and <root>/data/<app> is within
+the grade's storage. One line per container, a line per gap, exit 1 on any gap.
+
+  tools/sizing-check [--grade S|M|L] [--root /]
+
+The grade is HMC's `space.grade` (read-only from its database), S when unset; --grade checks
+another one without changing the setting, as before raising it.
+"""
+import argparse
+import json
+import os
+import pwd
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+from app import sizing  # noqa: E402
+
+UNIT = {"Mi": 1024 ** 2, "Gi": 1024 ** 3}
+
+
+def size(s: str) -> int:
+    return int(s[:-2]) * UNIT[s[-2:]]
+
+
+def grade(root: Path) -> str:
+    db = root / "data/hmc/hmc.sqlite"
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        row = con.execute("SELECT value FROM settings WHERE key='space.grade' ORDER BY rowid DESC LIMIT 1").fetchone()
+        return (row[0] if row else "") or "S"
+    except sqlite3.Error:
+        return "S"
+
+
+def overrides(root: Path) -> dict[str, str]:
+    """{app: memory} the operator set over the grade (sizing.set_memory); none without the table."""
+    try:
+        con = sqlite3.connect(f"file:{root / 'data/hmc/hmc.sqlite'}?mode=ro", uri=True)
+        return dict(con.execute("SELECT app, memory FROM memory_override").fetchall())
+    except sqlite3.Error:
+        return {}
+
+
+def stores():
+    """(label, argv prefix) for root's store and each service user with a running session."""
+    yield "root", ["podman"]
+    for p in pwd.getpwall():
+        if 10100 <= p.pw_uid < 10200 and os.path.isdir(f"/run/user/{p.pw_uid}"):
+            yield p.pw_name, ["runuser", "-u", p.pw_name, "--", "env",
+                              f"XDG_RUNTIME_DIR=/run/user/{p.pw_uid}", "podman"]
+
+
+def containers():
+    for user, podman in stores():
+        out = subprocess.run(podman + ["ps", "--format", "json"], capture_output=True, text=True, cwd="/tmp")
+        for c in json.loads(out.stdout or "[]"):
+            name = c["Names"][0]
+            app = "hmc" if name == "hmc-hmc" else name[:-4] if name.endswith("-app") else None
+            if not app:
+                continue
+            lim = subprocess.run(podman + ["inspect", name, "--format", "{{.HostConfig.Memory}}"],
+                                 capture_output=True, text=True, cwd="/tmp").stdout.strip()
+            yield user, app, int(lim or 0)
+
+
+def used(path: Path) -> int:
+    out = subprocess.run(["du", "-s", "--block-size=1", str(path)], capture_output=True, text=True)
+    return int(out.stdout.split()[0]) if out.stdout else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--grade", choices=sizing.GRADES)
+    ap.add_argument("--root", default="/", type=Path)
+    a = ap.parse_args()
+    g = a.grade or grade(a.root)
+    table = sizing.table()
+    mine = overrides(a.root)
+    gaps = 0
+    print(f"grade {g}")
+    for user, app, lim in sorted(containers(), key=lambda c: c[1]):
+        row = table.get(app, {}).get(g)
+        if not row:
+            print(f"GAP  {app} ({user}): no row in app/sizing-grades.txt")
+            gaps += 1
+            continue
+        mem = mine.get(app) or row["memory"]
+        whose = "yours" if app in mine else "grade"
+        want = size(mem)
+        data = a.root / "data" / app
+        got = used(data) if data.is_dir() else 0
+        bad = []
+        if lim != want:
+            bad.append(f"memory {lim // UNIT['Mi']}Mi, {whose} {mem}" if lim else
+                       f"no memory limit, {whose} {mem}")
+        if got > size(row["storage"]):
+            bad.append(f"data {got / UNIT['Gi']:.1f}Gi over {row['storage']}")
+        gaps += bool(bad)
+        print(f"{'GAP ' if bad else 'ok  '} {app} ({user}): {mem}{' (yours)' if app in mine else ''}, "
+              f"{got / UNIT['Gi']:.1f} of {row['storage']}" + ("; " + "; ".join(bad) if bad else ""))
+    print(f"{gaps} gap(s)")
+    return 1 if gaps else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

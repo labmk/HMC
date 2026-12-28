@@ -1,0 +1,41 @@
+product: node-exporter
+title: Host metrics (node-exporter)
+summary: Prometheus node exporter, the host's CPU, memory, disks and network for the Infrastructure dashboard.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no sign-in; it listens on the LAN only, never routed or tunnelled.
+  - It reads the whole host read-only and shares the host's network, so it sees the real disks and links.
+blocked_by: null
+apps:
+  # HMC#231. Scraped while HMC itself is monitored (System, Monitoring): the Infrastructure
+  # dashboard draws its Host row once node_load1 appears
+  - name: nodeexporter
+    notes: github:prometheus/node_exporter
+    health: /
+    path: false
+    port: 9100
+    scrape: /metrics
+    manifest:
+      image: docker.io/prom/node-exporter:v1.13.1
+      # host paths are a rootful grant only (S7a D4); the process itself runs as nobody
+      rootful: true
+      # the host's network namespace: /proc/net is per namespace, so a bridge shows the pod's
+      # own interface instead of the host's links
+      network: host
+      args:
+        - --path.rootfs=/host/root
+        - --web.listen-address=:9100
+      env: {TZ: "{tz}"}
+      run_as: 65534
+      readonly_root: true
+      host:
+        # what df and the filesystem collector read; without it only the container's own
+        # overlay is seen (hm's monhost pod, the same mount)
+        paths:
+          - {path: /, mount: /host/root, readonly: true}
+      probe: {exec: [wget, -q, -O, /dev/null, "http://127.0.0.1:9100/"]}
+      limits: {memory: 128Mi, cpu: 300m}

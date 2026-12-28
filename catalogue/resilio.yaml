@@ -1,0 +1,35 @@
+product: resilio
+title: File sync (Resilio Sync)
+summary: Folder sync between the house's computers and phones.
+tile: true
+deploy: true
+signin:
+  kind: own
+people: onoff
+cannot:
+  - Resilio keeps its own web UI login; HMC decides who sees the tile, not who can sign in.
+blocked_by: null
+apps:
+  - name: resilio
+    notes: https://help.resilio.com/hc/en-us/articles/206216855
+    # No HTTP path answers 200 without a login once the web UI has one (`/` is a 301 to
+    # `/gui/`, which is 401): a check on it failed every configured instance (moved in
+    # 2026-10-11, op 124). The probe's port check below is the liveness check.
+    health: null
+    path: false
+    port: 8888
+    admin_page: "{lan}/gui/"
+    files: [config/sync.conf]
+    manifest:
+      image: lscr.io/linuxserver/resilio-sync:3.1.2.1076-1-ls271
+      ports:
+        - {container: 8888, host: 8888}
+        - {container: 55555, host: 55555, protocol: both}
+      env: {TZ: "{tz}", PUID: "1000", PGID: "1000"}
+      # an LSIO entrypoint chowns its data and drops to PUID (agent A8)
+      capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+      volumes:
+        - {name: config, mount: /config}
+        - {name: data, mount: /sync}
+      probe: {exec: [nc, -z, 127.0.0.1, "8888"], initial_delay: 20, timeout: 5}
+      limits: {memory: 1Gi, cpu: 1000m}

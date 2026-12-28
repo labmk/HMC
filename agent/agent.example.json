@@ -1,0 +1,7 @@
+{
+  "root": "/",
+  "peer_uids": [10144],
+  "rootless_user": "hmapps",
+  "traefik_dir": "/cnfg/pods/traefik/dynamic",
+  "upstream": "127.0.0.1"
+}

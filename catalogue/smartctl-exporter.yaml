@@ -1,0 +1,39 @@
+product: smartctl-exporter
+title: Disk health (smartctl-exporter)
+summary: Prometheus smartctl exporter, the disks' SMART health and wear for the House dashboard.
+tile: false
+deploy: true
+signin:
+  kind: none
+people: none
+cannot:
+  - It has no sign-in; it listens on the LAN only, never routed or tunnelled.
+  - It opens the host's raw disks, so it is rootful and its disks are named in its host grant.
+  - The disks are this host's (/dev/sda, /dev/nvme0); another host overrides `host.devices` and its grant.
+  - It wakes a disk in standby to read it; a host with spinning disks sets `--smartctl.powermode-check=standby`.
+blocked_by: null
+apps:
+  - name: smartctl
+    notes: github:prometheus-community/smartctl_exporter
+    health: /
+    path: false
+    port: 9633
+    scrape: /metrics
+    manifest:
+      image: docker.io/prometheuscommunity/smartctl-exporter:v0.15.0
+      rootful: true
+      ports: [{container: 9633, host: 9633}]
+      # never: the exporter's default (standby) skips a disk that reports standby, and this
+      # host's USB SATA SSD always does, so /dev/sda had no series (HMC#315). Waking an SSD costs
+      # nothing; a host with spinning disks overrides this with standby, or they never spin down.
+      args: [--smartctl.powermode-check=never]
+      env: {TZ: "{tz}"}
+      # The image's own user (nobody) reads SMART with three capabilities, each needed
+      # (checked 2026-10-31, one left out at a time): DAC_OVERRIDE opens the root:disk device
+      # nodes, SYS_RAWIO is SATA's SG_IO, SYS_ADMIN NVMe's admin passthrough. The hand pod ran
+      # privileged as root. NVMe is the controller node (/dev/nvme0), not the namespace.
+      capabilities: [DAC_OVERRIDE, SYS_ADMIN, SYS_RAWIO]
+      host:
+        devices: [/dev/sda, /dev/nvme0]
+      probe: {exec: [wget, -q, -O, /dev/null, "http://127.0.0.1:9633/metrics"], initial_delay: 60, timeout: 10}
+      limits: {memory: 128Mi, cpu: 300m}

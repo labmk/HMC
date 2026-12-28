@@ -1,0 +1,762 @@
+#!/usr/bin/env bash
+# hmc-install: put HMC on a fresh host from its image alone (docs/architecture.md).
+#
+#   podman run --rm <image> cat /app/install/hmc-install > hmc-install
+#   bash hmc-install --image <image> [--origin https://hmc.example.lan] [--root /srv/hm]
+#
+#   --image REF        the HMC image this host runs (also HMC_IMAGE)
+#   --origin URL       the origin people use (also HMC_ORIGIN)
+#   --access MODE      local (default): this network reaches HMC; cloudflare: only the internet does,
+#                      through a tunnel this makes (also HMC_ACCESS). The first such run, and one
+#                      with another origin, needs an API token in HMC_CF_TOKEN: Account, Cloudflare
+#                      Tunnel, Edit; Zone, DNS, Edit; Zone, Zone, Read. It is not kept.
+#   --root DIR         data root, default /srv/hm (also HMC_ROOT)
+#   --demo             a demo: one administrator, demo1 and demo2, put back to its start state on a
+#                      schedule (hmc-demo-reset). For a host without HMC only, and for good
+#   --new-setup-code   replace an unused setup code (the old one stops working)
+#   --dry-run          print every action, change nothing
+# A private registry needs a read token in HMC_REGISTRY_TOKEN, unless the host is signed in to it.
+# It asks nothing: install/hmc-setup is the guided run, and it runs this with flags
+# (docs/architecture.md).
+#
+# Run as root. Idempotent: a second run repairs what drifted and changes nothing else; it never
+# touches data, the secrets key or an allowlist the UI has since changed. Answers are kept in
+# /etc/hmc-install.env, so a repair run needs no flags.
+#
+# No git, no sops, no hm repo: everything here comes from the image and from the answers.
+# HMC_INSTALL_SYSROOT prefixes every path; it exists for tests/test_install.py only.
+set -euo pipefail
+umask 022   # modes are set where they matter; a hardened caller's 077 must not close the rest
+
+S=${HMC_INSTALL_SYSROOT:-}
+CONF=$S/etc/hmc-install.env
+AUTH=$S/etc/containers/auth.json
+AGENT_LIB=$S/usr/local/lib/hmc-agent
+KEY_BACKUP=$S/root/hmc-secrets-key.backup
+CF_ENV=$S/etc/hmc-cloudflared.env
+CF_UNIT=$S/etc/containers/systemd/hmc-cloudflared.container
+CLOUDFLARED_IMAGE=docker.io/cloudflare/cloudflared:latest
+DEMO_RESET=$S/usr/local/sbin/hmc-demo-reset
+TRAEFIK_IMAGE=docker.io/library/traefik:v3.7
+PORT=8144                  # HMC's allocation (hmkit guardrails §2b), loopback only here
+DRY=0 NEWCODE=0 CHANGES=0
+
+say() { printf 'hmc-install: %s\n' "$*"; }
+die() { printf 'hmc-install: %s\n' "$*" >&2; exit 1; }
+
+# ------------------------------------------------------------ answers
+# shellcheck source=/dev/null
+[ -f "$CONF" ] && . "$CONF"   # earlier answers; flags and env override them
+KEPT="${IMAGE:-} ${ORIGIN:-} ${ACCESS:-local}" DEMO=${DEMO:-0} ASKDEMO=0
+IMAGE=${HMC_IMAGE:-${IMAGE:-}} ORIGIN=${HMC_ORIGIN:-${ORIGIN:-}} ROOT=${HMC_ROOT:-${ROOT:-/srv/hm}}
+ACCESS=${HMC_ACCESS:-${ACCESS:-local}}
+CF_TOKEN=${HMC_CF_TOKEN:-}; unset HMC_CF_TOKEN   # only cf() hands it on
+while [ $# -gt 0 ]; do
+  case $1 in
+    --image) IMAGE=$2; shift 2 ;;
+    --origin) ORIGIN=$2; shift 2 ;;
+    --root) ROOT=$2; shift 2 ;;
+    --access) ACCESS=$2; shift 2 ;;
+    --demo) ASKDEMO=1; shift ;;
+    --new-setup-code) NEWCODE=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+[ -n "$IMAGE" ] || die "no image: pass --image or HMC_IMAGE (install/hmc-setup asks for it)"
+[ -n "$ORIGIN" ] || die "no origin: pass --origin or HMC_ORIGIN (install/hmc-setup asks for it)"
+ORIGIN=${ORIGIN%/}
+[[ $ORIGIN =~ ^https://([a-z0-9.-]+)$ ]] || die "origin must be https://<host>, got: $ORIGIN"
+HOST=${BASH_REMATCH[1]}
+[[ $ROOT =~ ^/[A-Za-z0-9._/-]+$ ]] || die "root must be an absolute path, got: $ROOT"
+ROOT=${ROOT%/}
+[[ $IMAGE =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+$ ]] || die "image must be <registry>/<repo>:<tag>, got: $IMAGE"
+[[ $ACCESS =~ ^(local|cloudflare)$ ]] || die "access must be local or cloudflare, got: $ACCESS"
+# The tunnel an earlier run made for this very name: a repair run needs no API token.
+TUNNEL=
+if grep -qsxF "# host=$HOST" "$CF_ENV"; then TUNNEL=$(sed -n 's/^# tunnel=//p' "$CF_ENV"); fi
+if [ "$ACCESS" = cloudflare ] && [ -z "$CF_TOKEN$TUNNEL" ]; then
+  die "access cloudflare needs an API token in HMC_CF_TOKEN (see --help)"
+fi
+cd /   # runuser and podman resolve relative paths against a cwd hmc may not read
+REGISTRY=${IMAGE%%/*}
+REPO=${IMAGE%:*}
+R=$S$ROOT
+# A demo stays one, and a production HMC never becomes one: its people's passwords are public.
+[ -d "$R/demo" ] && DEMO=1
+if [ $ASKDEMO = 1 ] && [ "$DEMO" != 1 ]; then
+  if [ -f "$CONF" ] || [ -f "$R/data/hmc/hmc.sqlite" ]; then
+    die "HMC is already installed here as production; --demo needs a host without it. Nothing was changed"
+  fi
+  DEMO=1
+fi
+
+# ------------------------------------------------------------ actions
+# Every change goes through run or put: --dry-run prints it instead, and CHANGES counts what a
+# real run did, so the idempotence test reads "0 changes" on a second run.
+run() {
+  CHANGES=$((CHANGES + 1))
+  if [ $DRY = 1 ]; then printf '+'; printf ' %q' "$@"; printf '\n'; else "$@"; fi
+}
+put() {  # <path> <mode> <uid:gid>, content on stdin; written only when content, mode or owner differ
+  local p=$1 mode=$2 own=$3 new
+  new=$(cat; printf x); new=${new%x}
+  if [ -f "$p" ] && [ "$(cat "$p"; printf x)" = "${new}x" ] \
+     && [ "$(stat -c '%a %u:%g' "$p")" = "$mode $own" ]; then return 1; fi
+  CHANGES=$((CHANGES + 1))
+  if [ $DRY = 1 ]; then say "would write $p ($mode $own)"; return 0; fi
+  # mkdir, not install -d: that would also chmod an existing parent such as /root.
+  [ -d "$(dirname "$p")" ] || mkdir -p "$(dirname "$p")"
+  local t; t=$(mktemp "$p.XXXXXX")
+  printf '%s' "$new" > "$t"; chmod "$mode" "$t"; chown "$own" "$t"; mv -f "$t" "$p"
+  say "wrote $p"
+}
+dir() {  # <path> <mode> <uid:gid>
+  if [ -d "$1" ] && [ "$(stat -c '%a %u:%g' "$1")" = "$2 $3" ]; then return 0; fi
+  run install -d -m "$2" -o "${3%:*}" -g "${3#*:}" "$1"
+}
+hmc_q() {  # a rootless query as hmc, with the user manager its linger started; changes nothing
+  runuser -u hmc -- env HOME="$HMC_HOME" XDG_RUNTIME_DIR="/run/user/$HMC_UID" "$@"
+}
+as_hmc() { run runuser -u hmc -- env HOME="$HMC_HOME" XDG_RUNTIME_DIR="/run/user/$HMC_UID" "$@"; }
+cf() {  # HMC's own Cloudflare steps, from the image; the token in the environment, never argv
+  HMC_CF_TOKEN=$CF_TOKEN podman run --rm --network host --env HMC_CF_TOKEN "$IMAGE" python3 -m app.hosttunnel "$@"
+}
+cf_check() {  # reads only, so a dry run does it too
+  local out
+  if [ "$ACCESS" = local ] || [ -z "$CF_TOKEN" ]; then return 0; fi
+  out=$(cf check "$HOST" ${TUNNEL:+"$TUNNEL"} 2>&1) || die "Cloudflare: ${out##*$'\n'}"
+  say "Cloudflare: ${out##*$'\n'}"
+}
+
+# ------------------------------------------------------------ 1 preflight
+[ "$(id -u)" = 0 ] || die "run as root"
+# shellcheck source=/dev/null
+. "$S/etc/os-release" 2>/dev/null || die "no /etc/os-release"
+# The target is systemd with Podman 5 and quadlet. Only the package manager and a few package
+# names differ between the rpm family and Debian's, so the distribution is checked by family and
+# everything that matters is checked by what is present (the commands and the Podman version
+# below). SELinux hosts get the module in the SELinux step; AppArmor hosts need none (HMC#464).
+case " ${ID:-} ${ID_LIKE:-} " in
+  *" suse "*|*" opensuse "*|*" opensuse-leap "*|*" opensuse-tumbleweed "*) PM=zypper ;;
+  *" fedora "*|*" rhel "*|*" centos "*) PM=dnf ;;
+  *" debian "*|*" ubuntu "*) PM=apt ;;
+  *) die "an openSUSE, Fedora, RHEL-rebuild, Debian or Ubuntu host is needed (this host: ${PRETTY_NAME:-unknown}); nothing was changed" ;;
+esac
+pkg_of() {  # the package that ships a command, where its name is not the command's
+  case "$1:$PM" in
+    # the user-namespace helpers and a user bus: Debian's podman only recommends them
+    podman:apt) echo "podman passt uidmap dbus-user-session" ;;
+    ss:zypper|ss:apt) echo iproute2 ;; ss:dnf) echo iproute ;;
+    useradd:zypper) echo shadow ;; useradd:dnf) echo shadow-utils ;; useradd:apt) echo passwd ;;
+    runuser:*) echo util-linux ;; loginctl:*|systemctl:*) echo systemd ;;
+    *) echo "$1" ;;
+  esac
+}
+# Said once, before anything changes: the distributions a release is installed on in a fresh VM
+# (tools/hmc-testvm --distro, HMC#464). Any other accepted host is told so.
+case "${ID:-}:${VERSION_ID%%.*}" in
+  opensuse-leap:16|fedora:45|rocky:10|debian:13|ubuntu:26) ;;
+  *) say "${PRETTY_NAME:-this host} is accepted but releases are test-installed on openSUSE Leap 16, Fedora 45, Rocky Linux 10, Debian 13 and Ubuntu 26.04 only; report a difference as an HMC issue" ;;
+esac
+port_check() {
+  for p in 80 443 $PORT; do
+    # A port held by our own unit is a repair run, not a conflict: Traefik's for 80/443, HMC's for
+    # its own. Checking only Traefik's left a run that failed before the edge step unrepairable
+    # (HMC#37 VM, 2026-10-07: 8144 held by the HMC this installer had just started).
+    ours=$S/etc/containers/systemd/hmc-traefik.container
+    [ "$p" = "$PORT" ] && ours=$(compgen -G "$S/etc/containers/systemd/users/*/hmc.kube" | head -1 || true)
+    if [ -n "$(ss -Hltn "sport = :$p")" ] && { [ -z "$ours" ] || [ ! -f "$ours" ]; }; then
+      die "port $p is in use; free it and run again"
+    fi
+  done
+}
+# What the host lacks is installed here, so a fresh machine needs nothing by hand (HMC#781).
+# The ports come first where ss is there already: a refusal then leaves the host as it was.
+missing() {
+  local c
+  for c in podman python3 systemctl curl openssl useradd runuser loginctl ss; do
+    command -v "$c" >/dev/null || echo "$c"
+  done
+}
+if command -v ss >/dev/null; then port_check; fi
+lack=$(missing)
+if [ -n "$lack" ]; then
+  pkgs=()
+  for c in $lack; do read -ra names <<< "$(pkg_of "$c")"; pkgs+=("${names[@]}"); done
+  say "installing what is missing: ${pkgs[*]}"
+  case $PM in
+    zypper) run zypper --non-interactive install --no-recommends "${pkgs[@]}" ;;
+    dnf) run dnf -y install "${pkgs[@]}" ;;
+    apt) run apt-get update
+         run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${pkgs[@]}" ;;
+  esac
+  if [ $DRY = 1 ]; then say "dry run on a host without the packages: stopping here"; exit 0; fi
+  lack=$(missing)
+  [ -z "$lack" ] || die "still missing after the install: ${lack//$'\n'/ }"
+  port_check
+fi
+pv=$(podman version --format '{{.Client.Version}}')
+[ "${pv%%.*}" -ge 5 ] || die "podman >= 5 needed, this distribution has $pv"
+if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
+  say "SELinux is enforcing: volumes are relabelled (:Z); report a denial as an HMC issue"
+fi
+# With the image here already (hmc-setup came out of it) a wrong token stops the run before it
+# changes anything; without it, right after the pull.
+cf_checked=0
+if podman image exists "$IMAGE"; then cf_check; cf_checked=1; fi
+
+# ------------------------------------------------------------ 2 users
+getent group hmc-agent >/dev/null || run groupadd --system hmc-agent
+for u in hmc hmapps; do
+  if ! getent passwd "$u" >/dev/null; then
+    args=(--system --create-home --home-dir "/var/lib/$u" --shell /usr/sbin/nologin)
+    [ "$u" = hmc ] && args+=(--gid hmc-agent)
+    [ "$u" = hmapps ] && args+=(--user-group)
+    run useradd "${args[@]}" "$u"
+  fi
+done
+if [ $DRY = 1 ] && ! getent passwd hmc >/dev/null; then
+  say "dry run on a host without the users: stopping here"; exit 0
+fi
+# A rootless pod with a memory or cpu limit (HMC's own has both) fails at runc create unless the
+# user manager holds those controllers; a default Leap 16 delegates pids only (HMC#37 VM,
+# 2026-10-07; homesrv needed the same by hand on 2026-10-06). Written before linger starts the
+# managers; on a repair run that adds it, the managers restart to pick it up.
+delegate_changed=0
+put "$S/etc/systemd/system/user@.service.d/hmc-delegate.conf" 644 0:0 <<'EOF' && delegate_changed=1
+# hmc-install: rootless pods with memory/cpu limits need these controllers.
+[Service]
+Delegate=cpu cpuset io memory pids
+EOF
+[ $delegate_changed = 1 ] && run systemctl daemon-reload
+for u in hmc hmapps; do
+  for f in subuid subgid; do
+    if ! grep -q "^$u:" "$S/etc/$f" 2>/dev/null; then
+      # The next free 65536 range after the highest one already given out.
+      start=$(awk -F: 'BEGIN{m=100000} {e=$2+$3; if (e>m) m=e} END{print m}' "$S/etc/$f" 2>/dev/null || echo 100000)
+      run usermod "--add-${f}s" "$start-$((start + 65535))" "$u"
+    fi
+  done
+  if [ -e "$S/var/lib/systemd/linger/$u" ]; then
+    [ $delegate_changed = 1 ] && run systemctl restart "user@$(getent passwd "$u" | cut -d: -f3).service"
+  else
+    run loginctl enable-linger "$u"
+  fi
+done
+HMC_UID=$(getent passwd hmc | cut -d: -f3)
+HMC_HOME=$(getent passwd hmc | cut -d: -f6)
+AGENT_GID=$(getent group hmc-agent | cut -d: -f3)
+HMC_OWN=$HMC_UID:$AGENT_GID
+
+# A demo that gets another version or address starts from its kept state, so what visitors left is
+# not kept with it; the end of this run keeps the result.
+demo_keep=0
+if [ "$DEMO" = 1 ] && [ $DRY = 0 ] && [ -f "$S/etc/systemd/system/hmc-demo-reset.timer" ]; then
+  systemctl stop hmc-demo-reset.timer   # no reset in the middle of this run; started again at its end
+fi
+if [ -d "$R/demo/baseline" ] && [ "$KEPT" != "$IMAGE $ORIGIN $ACCESS" ]; then
+  run "$DEMO_RESET" reset
+  demo_keep=1
+fi
+
+put "$CONF" 600 0:0 <<EOF || true
+# hmc-install answers; a repair run reads them.
+IMAGE=$IMAGE
+ORIGIN=$ORIGIN
+ROOT=$ROOT
+ACCESS=$ACCESS$([ "$DEMO" = 1 ] && printf '\nDEMO=1')
+EOF
+
+# ------------------------------------------------------------ 3 data root
+dir "$R" 755 0:0
+dir "$R/data" 755 0:0
+dir "$R/data/hmc" 750 "$HMC_OWN"
+# zerobyte's writable host paths (agent/grants.json `bckp`): a granted host path is the
+# operator's and the agent never creates one, so a catalogue zerobyte on a new host was refused
+# "host path or device missing" until these existed (HMC#34 off-host drill, 2026-10-20). The
+# restic repository and the restore target hold every app's data: root only.
+dir "$R/data/backups" 700 0:0
+dir "$R/data/restore" 700 0:0
+dir "$R/cnfg" 755 0:0
+dir "$R/cnfg/apps/kube" 755 0:0
+dir "$R/cnfg/pods/kube" 755 0:0
+dir "$R/cnfg/pods/traefik/dynamic" 755 0:0
+dir "$R/cnfg/pods/traefik/certs" 700 0:0
+
+# ------------------------------------------------------------ SELinux (enforcing on a default Leap 16)
+# Two things a confined container (container_t) may not do by default, both measured on the
+# HMC#37 VM: read and write the hostPath data under <root>/data (var_t), and connect to the agent,
+# which runs unconfined_service_t. The module allows exactly those; the agent labels its own
+# socket container_file_t. Labelling /run/hmc-agent itself stopped systemd from creating it.
+# Traefik's volume is relabelled by quadlet (:Z). A host without SELinux skips this.
+if [ -e "$S/sys/fs/selinux/enforce" ] && command -v semodule >/dev/null; then
+  # Labelled when the module is (re)installed, not on every run: a data tree can be large, and
+  # what the agent creates under it later inherits container_file_t from its parent.
+  if put "$S/usr/local/share/hmc-install/hmc.cil" 644 0:0 <<EOF
+; hmc-install: HMC's pod and its apps under $ROOT/data; HMC's pod to the agent.
+(allow container_t unconfined_service_t (unix_stream_socket (connectto)))
+(filecon "$ROOT/data(/.*)?" any (system_u object_r container_file_t ((s0) (s0))))
+EOF
+  then
+    run semodule -i "$S/usr/local/share/hmc-install/hmc.cil"
+    run restorecon -R "$R/data"
+  fi
+fi
+
+# ------------------------------------------------------------ registry credentials
+login=1
+if [ "$REGISTRY" = localhost ]; then login=0
+elif ! podman login --get-login --authfile "$AUTH" "$REGISTRY" >/dev/null 2>&1; then
+  if [ -z "${HMC_REGISTRY_TOKEN:-}" ]; then
+    # A public image needs no token, so the pull decides, not the registry's name (HMC#781).
+    login=0
+    if ! podman image exists "$IMAGE"; then
+      run podman pull -q "$IMAGE" >/dev/null \
+        || die "$IMAGE cannot be pulled without signing in: check the name, or set HMC_REGISTRY_TOKEN (a read:package token)"
+    fi
+  else
+    tok=$HMC_REGISTRY_TOKEN
+    user=${HMC_REGISTRY_USER:-hmc}
+    # stdin, never argv: argv is visible in ps.
+    if [ $DRY = 1 ]; then say "would log in to $REGISTRY in $AUTH"; CHANGES=$((CHANGES + 1))
+    else install -d -m 0755 "$(dirname "$AUTH")"
+      printf '%s' "$tok" | podman login --authfile "$AUTH" -u "$user" --password-stdin "$REGISTRY" >/dev/null
+      chmod 600 "$AUTH"; CHANGES=$((CHANGES + 1)); fi
+    unset tok
+  fi
+fi
+if [ $login = 1 ]; then
+  # hmc (its own image, its update) and hmapps (the agent pulls apps rootless as hmapps) get
+  # this registry's entry only, not whatever else root's file holds. Without hmapps' copy an app
+  # from a private registry cannot be deployed rootless (found reading for s8 Part C2).
+  hmc_auth=$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); r=sys.argv[2]
+print(json.dumps({"auths": {r: a["auths"][r]}}, indent=1))' "$AUTH" "$REGISTRY" 2>/dev/null) \
+    || { [ $DRY = 1 ] || die "no $REGISTRY entry in $AUTH"; hmc_auth='{}'; }
+  for u in hmc hmapps; do
+    home=$(getent passwd "$u" | cut -d: -f6)
+    own=$(getent passwd "$u" | cut -d: -f3,4)
+    dir "$S$home/.config" 700 "$own"
+    dir "$S$home/.config/containers" 700 "$own"
+    put "$S$home/.config/containers/auth.json" 600 "$own" <<<"$hmc_auth" || true
+  done
+fi
+
+# ------------------------------------------------------------ 4 agent
+authf=(); [ -f "$AUTH" ] && authf=(--authfile "$AUTH")
+podman image exists "$IMAGE" || run podman pull -q "${authf[@]}" "$IMAGE" >/dev/null
+if [ $DRY = 1 ] && ! podman image exists "$IMAGE"; then say "dry run without the image: stopping here"; exit 0; fi
+[ $cf_checked = 1 ] || cf_check
+DIGEST=$(podman image inspect --format '{{.Digest}}' "$IMAGE")
+[[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "no digest for $IMAGE"
+PINNED=$REPO@$DIGEST
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+c=$(podman create -q "$IMAGE")
+if ! { podman cp "$c:/app/agent" "$t/agent" && podman cp "$c:/app/VERSION" "$t/VERSION" \
+       && { [ "$DEMO" != 1 ] || podman cp "$c:/app/install/hmc-demo-reset" "$t/hmc-demo-reset"; }; }; then
+  podman rm -f "$c" >/dev/null; die "no /app/agent in $IMAGE"
+fi
+podman rm -f "$c" >/dev/null
+VERSION=$(cat "$t/VERSION")
+agent_changed=0
+dir "$AGENT_LIB" 755 0:0
+dir "$AGENT_LIB/driver" 755 0:0
+for f in "$t"/agent/driver/*.py; do
+  put "$AGENT_LIB/driver/${f##*/}" 644 0:0 < "$f" && agent_changed=1
+done
+put "$AGENT_LIB/hmc_agent.py" 644 0:0 < "$t/agent/hmc_agent.py" && agent_changed=1
+put "$AGENT_LIB/VERSION" 644 0:0 < "$t/VERSION" && agent_changed=1
+# What the catalogue needs from the allowlist (S7a D4a): the release's, replaced every run.
+put "$AGENT_LIB/grants.json" 644 0:0 < "$t/agent/grants.json" && agent_changed=1
+put "$AGENT_LIB/IMAGE" 644 0:0 <<<"$DIGEST" && agent_changed=1
+put "$S/etc/systemd/system/hmc-agent.service" 644 0:0 < "$t/agent/hmc-agent.service" && agent_changed=1
+dir "$S/etc/hmc-agent" 750 0:0
+# Traefik and the apps' published ports are on this host, so the agent's routes point at loopback.
+put "$S/etc/hmc-agent/agent.json" 644 0:0 <<EOF && agent_changed=1
+{
+  "root": "$ROOT",
+  "peer_uids": [$HMC_UID],
+  "rootless_user": "hmapps",
+  "traefik_dir": "$ROOT/cnfg/pods/traefik/dynamic",
+  "web_access_defaults": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32", "::1/128", "fc00::/7"],
+  "upstream": "127.0.0.1"
+}
+EOF
+# Written once: after this the UI owns it (policy_set). No policy.key either: the first policy
+# write from the UI sets it (s6c trust on first use). Traefik is the installer's, not an agent
+# app, so nothing is rootful or on the host network.
+if [ ! -f "$S/etc/hmc-agent/allow.json" ]; then
+  put "$S/etc/hmc-agent/allow.json" 644 0:0 <<EOF && agent_changed=1
+{
+  "registries": ["$REGISTRY/"],
+  "rootful": [],
+  "host_network": [],
+  "middlewares": ["intranet", "hmc-edge"],
+  "postgres_image": "docker.io/library/postgres",
+  "cloudflared_image": "docker.io/cloudflare/cloudflared:latest"
+}
+EOF
+fi
+if [ $agent_changed = 1 ] || ! systemctl is-active -q hmc-agent; then
+  run systemctl daemon-reload
+  run systemctl enable -q hmc-agent
+  run systemctl restart hmc-agent
+fi
+
+# ------------------------------------------------------------ 5 HMC
+# The secrets key (HMC#60) lives in the kube file's Secret, never under the data root, so a backup
+# of the data holds ciphertext only. Kept across runs; the operator gets a root-only copy to move
+# into the password manager, never the key on the terminal.
+KUBE=$R/cnfg/apps/kube/hmc.yaml
+# Whether this host has had an HMC is decided before HMC starts below: it makes hmc.sqlite within
+# seconds, so step 7 asking afterwards found one on a fresh host and printed no setup code (the
+# hm tools/hmc-testvm --tui pair, 2026-11-07; hmc-setup got one only from --new-setup-code).
+CODE_FILE=$R/data/hmc/setup-code
+FRESH=0
+[ -f "$CODE_FILE" ] || [ -f "$R/data/hmc/hmc.sqlite" ] || FRESH=1
+key=
+[ -f "$KEY_BACKUP" ] && key=$(tr -d '\n' < "$KEY_BACKUP")
+if [ -z "$key" ] && [ -f "$KUBE" ]; then
+  key=$(sed -n 's/^  HMC_SECRETS_KEY: //p' "$KUBE" | base64 -d 2>/dev/null || true)
+fi
+# The copy is written with a new key only: a repair run must not bring back one the operator has
+# moved into the password manager and deleted.
+if [ -z "$key" ]; then
+  key=$(openssl rand -base64 32)
+  put "$KEY_BACKUP" 400 0:0 <<<"$key" || true
+fi
+hmc_changed=0
+demo_env=
+if [ "$DEMO" = 1 ]; then
+  tz=$(readlink "$S/etc/localtime" 2>/dev/null || true); tz=${tz##*zoneinfo/}
+  [[ $tz =~ ^[A-Za-z0-9_+/-]*$ ]] || tz=
+  demo_env="
+        - { name: HMC_DEMO, value: \"1\" }
+        - { name: HMC_DEMO_TZ, value: \"$tz\" }"
+fi
+put "$KUBE" 600 "$HMC_OWN" <<EOF && hmc_changed=1
+# hmc-install: HMC $VERSION, pinned by digest. A repair run rewrites this file.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hmc-secret
+data:
+  HMC_SECRETS_KEY: $(printf '%s' "$key" | base64 -w0)
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hmc
+  labels: { app: hmc }
+spec:
+  restartPolicy: Always
+  containers:
+    - name: hmc
+      image: $PINNED
+      command: ["uvicorn", "app.web:app", "--host", "0.0.0.0", "--port", "$PORT", "--proxy-headers"]
+      env:
+        - { name: HMC_ORIGIN, value: "$ORIGIN" }
+        - { name: HMC_DATA, value: /data }
+        # The host's data root, for the host paths HMC hands zerobyte (backup, restore) and
+        # reads in hand files: without it HMC assumed / and zerobyte missed every app
+        - { name: HMC_HOST_ROOT, value: "$ROOT" }$demo_env
+        # The port is published on loopback only, so every peer is this host (Traefik on the
+        # host network). A rootless forwarder may present it as any local address.
+        - { name: FORWARDED_ALLOW_IPS, value: "*" }
+        # Upstream, plain-http hosts and discovery: the settings' built-in defaults already are
+        # what this rootless pod sees (host.containers.internal; HMC#37, docs/architecture.md).
+        - name: HMC_SECRETS_KEY
+          valueFrom: { secretKeyRef: { name: hmc-secret, key: HMC_SECRETS_KEY } }
+      securityContext:
+        runAsUser: $HMC_UID
+        runAsGroup: $HMC_UID
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+      ports:
+        - { containerPort: $PORT, hostPort: $PORT, hostIP: 127.0.0.1 }
+      livenessProbe:
+        exec:
+          command: ["python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:$PORT/_hmc/healthz',timeout=3)"]
+        initialDelaySeconds: 10
+        periodSeconds: 30
+        # 10 s, not kube's 1 s default: podman exec plus a python3 start take 0.8 s with HMC
+        # idle, so any load failed the probe and podman restarted HMC (homesrv, 2026-12-03:
+        # 17 restarts in 4.5 h, one killing an app update mid-run).
+        timeoutSeconds: 10
+        failureThreshold: 3
+      # 1Gi as on homesrv, where HMC runs at about 175 MB. At 128Mi uvicorn alone held about
+      # 126 MB, so the liveness probe's own python3 or an operation's child pushed the container
+      # over and the kernel killed HMC mid-operation (HMC#384: testbox nightly, 2026-11-12 and
+      # 2026-11-13, "interrupted: HMC restarted while this ran" during Fresh hmtree). At 256Mi
+      # one in-container python3 run did the same on homesrv (HMC#469, 2026-11-18); 1Gi is the
+      # operator's figure (2026-11-19), room for HMC's own children without a measured ceiling.
+      resources: { limits: { memory: "1Gi", cpu: "500m" } }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+        - { name: tmp, mountPath: /tmp }
+        - { name: agent, mountPath: /run/hmc-agent, readOnly: true }
+  volumes:
+    - { name: data, hostPath: { path: $ROOT/data/hmc, type: Directory } }
+    - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 32Mi } }
+    - { name: agent, hostPath: { path: /run/hmc-agent, type: Directory } }
+EOF
+unset key
+# hmc's own user manager reads these; a run under a strict umask left them closed (HMC#781).
+dir "$S/etc/containers/systemd/users" 755 0:0
+dir "$S/etc/containers/systemd/users/$HMC_UID" 755 0:0
+# keep-id maps container uid/gid to hmc and its primary group hmc-agent: the agent socket
+# (root:hmc-agent 0660) and peer_uids work unchanged.
+put "$S/etc/containers/systemd/users/$HMC_UID/hmc.kube" 644 0:0 <<EOF && hmc_changed=1
+# hmc-install
+[Unit]
+Description=HMC pod, rootless under user hmc
+
+[Kube]
+Yaml=$ROOT/cnfg/apps/kube/hmc.yaml
+UserNS=keep-id:uid=$HMC_UID,gid=$HMC_UID
+
+# A kube unit's start can lose a race at boot (systemd "result 'protocol'", testbox VM
+# 2026-10-09, 1 boot in 2); without a restart HMC stayed down until someone started it.
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+if [ "$REGISTRY" != localhost ]; then
+  hmc_q podman image exists "$PINNED" 2>/dev/null || as_hmc podman pull -q "$PINNED" >/dev/null
+fi
+# The apps' user's podman API: podman-exporter (agent grant `podman_socket`) mounts it, and the
+# agent never starts a user's unit, so a catalogue podman-exporter on a new host was refused
+# "host path or device missing" until it ran (docs/architecture.md, 2026-11-08).
+APPS_UID=$(getent passwd hmapps | cut -d: -f3)
+if ! runuser -u hmapps -- env XDG_RUNTIME_DIR="/run/user/$APPS_UID" systemctl --user is-active -q podman.socket 2>/dev/null; then
+  run runuser -u hmapps -- env XDG_RUNTIME_DIR="/run/user/$APPS_UID" systemctl --user enable --now podman.socket
+fi
+if [ $hmc_changed = 1 ] || ! hmc_q systemctl --user is-active -q hmc 2>/dev/null; then
+  as_hmc systemctl --user daemon-reload
+  as_hmc systemctl --user restart hmc
+fi
+
+# ------------------------------------------------------------ 6 edge
+# Rootful Traefik on the host network with a self-signed certificate for the origin. With access
+# cloudflare the tunnel's connector is its only client from outside (step 8).
+TR=$R/cnfg/pods/traefik
+edge_changed=0
+# A new origin on a set-up host needs a certificate of its own: the old one names the old host.
+if [ ! -f "$TR/certs/origin.crt" ] \
+   || [[ $(openssl x509 -in "$TR/certs/origin.crt" -noout -checkhost "$HOST" 2>/dev/null || true) == *"NOT match"* ]]; then
+  run openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=$HOST" \
+    -addext "subjectAltName=DNS:$HOST" -keyout "$TR/certs/origin.key" -out "$TR/certs/origin.crt"
+  edge_changed=1
+fi
+put "$TR/traefik.yml" 644 0:0 <<'EOF' && edge_changed=1
+# hmc-install: static configuration.
+entryPoints:
+  web:
+    address: ":80"
+    http: { redirections: { entryPoint: { to: websecure, scheme: https } } }
+  websecure:
+    address: ":443"
+providers:
+  file: { directory: /etc/traefik/dynamic, watch: true }
+log: { level: WARN }
+EOF
+put "$TR/dynamic/tls.yml" 644 0:0 <<'EOF' || true
+# hmc-install: the default certificate (self-signed until HMC#63 replaces it).
+tls:
+  stores:
+    default:
+      defaultCertificate: { certFile: /etc/traefik/certs/origin.crt, keyFile: /etc/traefik/certs/origin.key }
+EOF
+# The two middlewares HMC puts on every app router (app/ops.py ROUTE_MIDDLEWARES), allowed in
+# allow.json above. Without them a new host's catalogue installs deployed and enrolled, and the
+# agent refused each router (HMC#37 VM, 2026-10-07). intranet is the private ranges and loopback,
+# the LAN-only default homesrv has; hmc-edge is HSTS for the one origin, on the app routers because
+# an app path never passes through HMC's own headers.
+put "$TR/dynamic/middlewares.yml" 644 0:0 <<'EOF' || true
+# hmc-install: middlewares on HMC's app routers.
+http:
+  middlewares:
+    intranet:
+      ipAllowList:
+        sourceRange: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1/32, "::1/128", "fc00::/7"]
+    hmc-edge:
+      headers:
+        stsSeconds: 31536000
+EOF
+# Not hmc-agent-<app>: the agent's own router names start with that, this one is the installer's.
+if [ ! -f "$TR/dynamic/hmc-access-hmc.yml" ]; then
+  put "$TR/dynamic/hmc-access-hmc.yml" 644 0:0 <<'EOF'
+# hmc-agent: managed
+{"http":{"middlewares":{"hmc-access-hmc":{"ipAllowList":{"sourceRange":["0.0.0.0/0","::/0"]}}}}}
+EOF
+fi
+put "$TR/dynamic/hmc.yml" 644 0:0 <<EOF || true
+# hmc-install: HMC itself.
+http:
+  routers:
+    hmc:
+      rule: "Host(\`$HOST\`)"
+      entryPoints: [websecure]
+      service: hmc
+      middlewares: [hmc-access-hmc]
+      tls: {}
+  services:
+    hmc:
+      loadBalancer: { servers: [ { url: "http://127.0.0.1:$PORT" } ] }
+EOF
+put "$S/etc/containers/systemd/hmc-traefik.container" 644 0:0 <<EOF && edge_changed=1
+# hmc-install
+[Unit]
+Description=Traefik in front of HMC (hmc-install)
+
+[Container]
+Image=$TRAEFIK_IMAGE
+Network=host
+Volume=$ROOT/cnfg/pods/traefik:/etc/traefik:ro,Z
+Exec=--configFile=/etc/traefik/traefik.yml
+
+[Install]
+WantedBy=multi-user.target
+EOF
+if [ $edge_changed = 1 ] || ! systemctl is-active -q hmc-traefik; then
+  run systemctl daemon-reload
+  run systemctl restart hmc-traefik
+fi
+# firewalld's default zone lets ssh in and little else, so other devices could not reach HMC
+# (HMC#781). Only the two edge ports, in the default zone; other firewalls are the operator's.
+# With access cloudflare the same two are closed. Traefik still listens on them, not on loopback
+# alone: the apps' pods reach HMC's origin at the host's own address.
+if systemctl is-active -q firewalld && command -v firewall-cmd >/dev/null; then
+  for s in http https; do
+    for q in "-q --permanent" -q; do
+      read -ra fw <<< "firewall-cmd $q"
+      if [ "$ACCESS" = local ]; then
+        "${fw[@]}" --query-service="$s" || run "${fw[@]}" --add-service="$s"
+      elif "${fw[@]}" --query-service="$s"; then
+        run "${fw[@]}" --remove-service="$s"
+      fi
+    done
+  done
+elif [ "$ACCESS" = cloudflare ]; then
+  say "firewalld is not running: close ports 80 and 443 in this host's firewall, or this network still reaches HMC"
+fi
+
+# ------------------------------------------------------------ 7 setup code, health
+# The setup code closes the trust-on-first-use race on a LAN: /_hmc/setup asks for it while the
+# file exists, and removes the file when the first admin is made. Only its hash is stored.
+code=
+if [ $NEWCODE = 1 ] || [ $FRESH = 1 ]; then
+  code=$(openssl rand -hex 8 | sed 's/..../&-/g; s/-$//')
+  put "$CODE_FILE" 600 "$HMC_OWN" < <(printf '%s' "${code//-/}" | sha256sum | cut -d' ' -f1) || true
+fi
+if [ $DRY = 0 ]; then
+  ok=0
+  for _ in $(seq 1 60); do
+    if curl -fsk --max-time 3 --resolve "$HOST:443:127.0.0.1" "https://$HOST/_hmc/healthz" >/dev/null; then ok=1; break; fi
+    sleep 2
+  done
+  [ $ok = 1 ] || die "HMC is not healthy through Traefik after 120 s: journalctl -u hmc-traefik; runuser -u hmc -- journalctl --user -u hmc"
+fi
+
+# ------------------------------------------------------------ 8 tunnel
+# Last, so the name answers only once HMC does. The connector token is the tunnel's own: it runs
+# this tunnel and can change nothing at Cloudflare.
+tunnel_changed=0
+old=$(sed -n 's/^# host=//p' "$CF_ENV" 2>/dev/null || true)
+if [ "$ACCESS" = cloudflare ]; then
+  if [ -n "$CF_TOKEN" ] && [ $DRY = 1 ]; then
+    say "would make or check the tunnel, its ingress and the DNS record for $HOST"
+  elif [ -n "$CF_TOKEN" ]; then
+    out=$(cf ensure "$HOST" ${TUNNEL:+"$TUNNEL"}) || die "Cloudflare: the tunnel for $HOST is not set up (reason above); run again"
+    TUNNEL=$(sed -n 1p <<<"$out")
+    put "$CF_ENV" 600 0:0 <<EOF && tunnel_changed=1
+# hmc-install: the Cloudflare tunnel's connector.
+# host=$HOST
+# tunnel=$TUNNEL
+TUNNEL_TOKEN=$(sed -n 2p <<<"$out")
+EOF
+    unset out
+  fi
+  put "$CF_UNIT" 644 0:0 <<EOF && tunnel_changed=1
+# hmc-install
+[Unit]
+Description=Cloudflare tunnel to HMC (hmc-install)
+After=network-online.target hmc-traefik.service
+
+[Container]
+Image=$CLOUDFLARED_IMAGE
+Network=host
+EnvironmentFile=/etc/hmc-cloudflared.env
+Exec=tunnel --no-autoupdate run
+
+[Service]
+Restart=always
+RestartSec=10
+# the first start pulls the image
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if [ $tunnel_changed = 1 ] || ! systemctl is-active -q hmc-cloudflared; then
+    run systemctl daemon-reload
+    run systemctl restart hmc-cloudflared
+  fi
+  if [ -n "$CF_TOKEN" ] && [ $DRY = 0 ]; then
+    cf wait "$HOST" "$TUNNEL" || die "the tunnel does not come up: journalctl -u hmc-cloudflared"
+  fi
+  if [ -n "$old" ] && [ "$old" != "$HOST" ]; then
+    say "the tunnel hmc-install-$old and its DNS record are still at Cloudflare: delete them there"
+  fi
+elif [ -f "$CF_UNIT" ]; then
+  run systemctl stop hmc-cloudflared
+  run rm -f "$CF_UNIT" "$CF_ENV"
+  run systemctl daemon-reload
+  say "the tunnel is stopped; hmc-install-$old and its DNS record are still at Cloudflare: delete them there"
+fi
+
+# ------------------------------------------------------------ 9 the demo's reset
+# The timer only looks each minute whether a reset is due or HMC asked for something
+# (install/hmc-demo-reset).
+if [ "$DEMO" = 1 ]; then
+  dir "$R/demo" 700 0:0
+  timer_changed=0
+  put "$DEMO_RESET" 755 0:0 < "$t/hmc-demo-reset" || true
+  put "$S/etc/systemd/system/hmc-demo-reset.service" 644 0:0 <<EOF && timer_changed=1
+# hmc-install: managed
+[Unit]
+Description=HMC demo: put back or keep the start state when it is due
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hmc-demo-reset tick
+EOF
+  put "$S/etc/systemd/system/hmc-demo-reset.timer" 644 0:0 <<'EOF' && timer_changed=1
+# hmc-install: managed
+[Unit]
+Description=HMC demo: look every minute whether a reset is due
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+EOF
+  if [ $timer_changed = 1 ]; then
+    run systemctl daemon-reload
+    run systemctl enable -q hmc-demo-reset.timer
+  fi
+  [ $demo_keep = 0 ] || run "$DEMO_RESET" keep
+  [ $DRY = 1 ] || systemctl start hmc-demo-reset.timer
+  say "this host is a demo: demo1 and demo2, reset on a schedule (System, Demo)"
+fi
+say "HMC $VERSION at $ORIGIN ($CHANGES changes)"
+[ -n "$code" ] && [ $DRY = 0 ] && say "setup code: $code   (open $ORIGIN/_hmc/setup)"
+[ -f "$KEY_BACKUP" ] && say "secrets key backup: ${KEY_BACKUP#"$S"} (move it into the password manager)"
+exit 0
