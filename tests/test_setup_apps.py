@@ -183,6 +183,7 @@ def test_free_port_skips_the_ports_in_use(admin, monkeypatch):
     ops.save_settings(con, "hmart", manifest={"image": "x", "ports": [{"container": 1, "host": 8200}]})
     con.execute("INSERT INTO apps(app, name, upstream, base_path, contract, state, gate, enrolled_at) "
                 "VALUES ('hmbi','hmbi','http://10.0.0.1:8201/hmbi/','/hmbi','{}','enrolled','{}',1)")
+    monkeypatch.setattr(catalogue, "port_answers", lambda host, port, **kw: False)   # not this host's ports
     assert catalogue.free_port(con) == 8202
     # an app HMC forgot (its data restored to an earlier day) still holds its port
     monkeypatch.setattr(catalogue, "port_answers", lambda host, port, **kw: port == 8202)

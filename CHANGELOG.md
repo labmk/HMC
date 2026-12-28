@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## HMCrunchy is not offered (5.00.6)
+
+- The App Store no longer offers HMCrunchy, which is not ready for production.
+
 ## What others can do (5.00.5)
 
 - `CONTRIBUTING.md` says what anyone can do with the project and how a change gets in.
