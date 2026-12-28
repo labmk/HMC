@@ -35,13 +35,12 @@ import yaml
 from . import access, agent, away, central, cloudflare, config, db, iconset, keys, offsite, oidc, ops, overrides, registry
 from . import settings as hmcset, updates
 
-NAMES = ("hmtrip", "hmtree", "hmbi", "hmedia", "hmcrunchy", "hmchatops", "hmfin", "hmarchivist", "hmnews", "hmcards", "hmgames")
+NAMES = ("hmtrip", "hmtree", "hmbi", "hmedia", "hmchatops", "hmfin", "hmarchivist", "hmnews", "hmcards", "hmgames")
 # one line each for the catalogue's HM apps section (HMC#311); the image carries no summary
 SUMMARY = {"hmtrip": "Travel documents: a pile of files in, a timeline, map and printable kit out.",
            "hmtree": "The family tree.",
            "hmbi": "Family daily planning: calendar, timeline, school view and reminders.",
            "hmedia": "A private media archive: pictures the household keeps, searchable.",
-           "hmcrunchy": "Reports and photo albums made from the other apps' data, on request.",
            "hmchatops": "Run the house from Telegram: status, apps, alerts and agent sessions.",
            "hmfin": "Household budget: statements in, the month planned and projected, no sorting.",
            "hmarchivist": "The document archive: every paper named and filed into one folder tree.",
