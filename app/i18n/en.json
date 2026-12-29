@@ -1918,6 +1918,7 @@
   "web.back_to": "Back to {app}",
   "web.no_app": "No such app.",
   "as.none": "This app declares no settings.",
+  "as.checked_by": "Checked by {actor} on {when}",
   "as.deploy": "(deploy-time, read-only)",
   "as.central": "use central {ref}",
   "as.source": "{label} source",

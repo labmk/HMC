@@ -139,6 +139,44 @@ def test_settings_page_writes_hmcs_rows(pulled):
     assert "t-9" not in c.get("/_hmc/admin/apps/hmtrip").text
 
 
+def test_settings_page_renders_help_and_saves_both_checkbox_states(pulled):
+    from app import db, pages
+
+    c, auth = pulled
+    setting = {"key": "terms", "type": "bool", "layer": "instance", "label": "Accept terms",
+               "help": 'Read https://example.test/terms?a=1&b=2. <b>Text</b> http://example.test javascript:alert(1)'}
+    con = db.connect()
+    con.execute("UPDATE apps SET contract=json_set(contract, '$.settings', json(?)) WHERE app='hmtrip'",
+                (json.dumps(SETTINGS + [setting]),))
+    path = "/_hmc/admin/apps/hmtrip?place=app"
+    page = c.get(path).text
+    assert '<a href="https://example.test/terms?a=1&amp;b=2" rel="noopener">' in page
+    assert '<a href="http://example.test"' not in page and 'href="javascript:' not in page
+    assert "&lt;b&gt;Text&lt;/b&gt;" in page
+    assert 'name="value:terms" value="true"> Accept terms</label>' in page
+
+    base = {"checkbox:terms": "1", "value:units": "metric", "value:limit": "5"}
+    c.post(path, data=base)
+    assert c.get("/_hmc/api/app/state", headers=auth).json()["settings"]["terms"] is None
+    c.post(path, data={**base, "value:terms": "true"})
+    con.execute("UPDATE app_values SET set_at=1 WHERE key='terms'")
+    stored = con.execute("SELECT set_by, set_at FROM app_values WHERE key='terms'").fetchone()
+    assert stored["set_by"] == ADMIN
+    page = c.get(path).text
+    assert 'name="value:terms" value="true" checked>' in page
+    assert f'Checked by {ADMIN} on {pages._when(stored["set_at"])}' in page
+
+    c.post(path, data={**base, "value:terms": "true"})
+    c.post(path, data={"value:units": "metric"})
+    assert [r["key"] for r in con.execute("SELECT key FROM app_values")] == ["terms"]
+    assert con.execute("SELECT set_by, set_at FROM app_values WHERE key='terms'").fetchone() == stored
+    assert c.get("/_hmc/api/app/state", headers=auth).json()["settings"]["terms"] is True
+    c.post(path, data=base)
+    assert c.get("/_hmc/api/app/state", headers=auth).json()["settings"]["terms"] is False
+    assert "Checked by" not in c.get(path).text
+    con.close()
+
+
 def test_a_secret_is_refused_without_a_secrets_key(pulled, monkeypatch):
     from app import config
     c, auth = pulled

@@ -1918,6 +1918,7 @@
   "web.back_to": "Zurück zu {app}",
   "web.no_app": "Diese App gibt es nicht.",
   "as.none": "Diese App deklariert keine Einstellungen.",
+  "as.checked_by": "Aktiviert von {actor} am {when}",
   "as.deploy": "(bei der Bereitstellung, nur lesbar)",
   "as.central": "zentral {ref} nutzen",
   "as.source": "Quelle für {label}",

@@ -38,8 +38,9 @@ def test_an_app_bool_reads_back_and_saves_as_itself():
     # It was a text box showing "True", and Save coerced "True" to false.
     s = {"key": "notify", "type": "bool", "label": "Notify"}
     html = pages._setting_input(s, True)
-    assert _control(html, "value:notify").startswith("<select")
-    assert '<option value="true" selected>Yes</option>' in html
+    assert 'type="checkbox"' in _control(html, "value:notify")
+    assert 'value="true" checked> Notify</label>' in html
+    assert ' checked' not in _control(pages._setting_input(s, False), "value:notify")
     assert _coerce_setting("true", "bool") is True and _coerce_setting("false", "bool") is False
 
 
