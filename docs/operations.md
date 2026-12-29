@@ -133,6 +133,7 @@ Registries, then HMC's own entry, Image repository. The version stays; updates a
 apps follow the new address. An app moves in its Deployment settings, then Update at the same version.
 A catalogue entry may name the newest release `line` a product is supported on: the install page
 preselects from it and no update above it is offered, while every listed version can be chosen.
+An entry with `latest: true` (zerobyte) takes every newer release automatically, a major or a 0.x minor too.
 The catalogue's own tested versions follow what runs here ([development](development.md#the-catalogue)).
 
 ## Agents and the ops API

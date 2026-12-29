@@ -217,8 +217,10 @@ def refresh_updates(con, now: float | None = None) -> None:
             row = old | {"stale": r["tags_error"]}
         else:
             found = catalogue.entry_of(r["app"])
-            tags = updates.supported(cur, r["tags_available"], found[1].get("line") if found else None)
-            row = {"tag": cur, **updates.decide(cur, tags, r.get("tags_error")), "stale": None}
+            entry = found[1] if found else {}
+            tags = updates.supported(cur, r["tags_available"], entry.get("line"))
+            row = {"tag": cur, **updates.decide(cur, tags, r.get("tags_error"), entry.get("latest", False)),
+                   "stale": None}
         # Update as the Status fold does: our registry image through its label (image and latest
         # manifest); a local image, or a third-party one, which carries no HMC label, image only.
         local = (r.get("image") or "").startswith("localhost/")

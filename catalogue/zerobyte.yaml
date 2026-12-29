@@ -15,12 +15,13 @@ apps:
   # `bckp`: the name the pod, the rootful allowlist and hmbckp.<zone> already use (S7a D4)
   - name: bckp
     notes: github:nicotsx/zerobyte
+    latest: true
     health: /api/healthcheck
     path: false
     port: 9898
     admin_page: "{own}/"
     manifest:
-      image: ghcr.io/nicotsx/zerobyte:v0.46.0
+      image: ghcr.io/nicotsx/zerobyte:v0.47.1
       # reads every file under / (0600 secrets included) and restores with owner, mode,
       # setuid bits and file caps; the agent admits the host half only with the operator's
       # per-app host grant in allow.json (S7a D4)

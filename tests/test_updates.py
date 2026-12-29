@@ -1,10 +1,11 @@
 """The updates module (docs/architecture.md): hmrelwatch's decisions, from registry tags."""
 import pytest
 
-from app import agent, apitokens, attention, db, menu, modules, ops, pages, settings, updates
+from app import agent, apitokens, attention, catalogue, db, menu, modules, ops, pages, settings, updates
 from conftest import ADMIN, login, setup_admin, section
 
 T0 = 1_800_000_000.0
+REAL_ENTRY = catalogue.entry_of
 
 
 @pytest.mark.parametrize("running,tags,decision,newest,why", [
@@ -29,10 +30,25 @@ def test_a_decision_from_the_tags(running, tags, decision, newest, why):
         assert why in got["reason"]
 
 
+def test_an_entry_that_takes_the_latest_holds_no_step():
+    for running, new in (("v0.46.0", "v0.47.1"), ("v0.47.1", "v1.0.0")):
+        assert updates.decide(running, [new])["decision"] == "hold"
+        got = updates.decide(running, [new], latest=True)
+        assert (got["decision"], got["newest"]) == ("update", new)
+    assert updates.decide("v0.46.0", [], "registry: 429", latest=True)["decision"] == "hold"
+
+
 def test_a_failed_listing_is_never_current():
     assert updates.decide("v0.43.0", [], "registry: 429")["decision"] == "hold"
     assert updates.decide("11", [], "registry: 429")["decision"] == "floating"
     assert "registry: 429" in updates.decide("v0.43.0", [], "registry: 429")["reason"]
+
+
+def standing(monkeypatch, on):
+    """zerobyte's entry with or without `latest`."""
+    doc, a = REAL_ENTRY("bckp")
+    monkeypatch.setattr(catalogue, "entry_of",
+                        lambda app: (doc, a | {"latest": on}) if app == "bckp" else REAL_ENTRY(app))
 
 
 @pytest.fixture
@@ -52,6 +68,7 @@ def look(admin, monkeypatch):
              "tags_available": []},
             {"app": "hand", "owner": "hand", "tag": None, "tags_available": []}]
     monkeypatch.setattr(ops, "overview", lambda con, who, **k: rows)
+    standing(monkeypatch, False)        # an entry without it, whatever zerobyte's own says
 
     def run():
         con = db.connect()
@@ -77,6 +94,12 @@ def test_the_look_keeps_a_row_per_app_and_raises_a_third_party_release(look):
     # a catalogue image has no HMC label: image only, never "image and latest manifest"
     assert item["update"]["action"] == "/_hmc/ops/bckp/update"
     assert found["newer:hmeme@v1005"]["update"]["action"] == "/_hmc/ops/hmeme/refresh"
+
+
+def test_an_entry_with_latest_reaches_the_plan_as_an_update(look, monkeypatch):
+    standing(monkeypatch, True)
+    look[1]()
+    assert attention.UPDATES["plan"]["bckp"]["decision"] == "update"
 
 
 def test_a_failed_listing_keeps_the_apps_previous_row_marked_stale(look):
