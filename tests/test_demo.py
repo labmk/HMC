@@ -79,6 +79,17 @@ def test_setup_makes_the_three_people_and_the_flow_is_done(demo_client):
         login(demo_client, handle, "demo@hmc")
 
 
+def test_demo_offers_supported_apps_on_arm(client, monkeypatch):
+    from app import catalogue
+
+    monkeypatch.setenv("HMC_DEMO", "1")
+    monkeypatch.setattr(catalogue, "arm_unavailable", lambda who, names: {"hmbi": "no Linux arm64 image"})
+    chosen = []
+    monkeypatch.setattr(web, "_apply_apps", lambda who, wanted: chosen.extend(wanted))
+    assert client.post("/_hmc/setup/api", json={"passphrase": ADMIN_PW}).status_code == 201
+    assert {name for name, _ in chosen} == set(catalogue.NAMES) - {"hmbi"}
+
+
 def test_the_marker_decides_not_the_environment(demo_client, monkeypatch):
     monkeypatch.delenv("HMC_DEMO")
     assert demo.on(con())

@@ -2351,9 +2351,11 @@ def _demo_household(con) -> dict:
     """The answers of a demo's setup, all predefined: English, the host's timezone, every app of
     ours, no AI engine (anyone may sign in and would keep it busy) and no module."""
     who = demo.ADMIN
+    unavailable = catalogue.arm_unavailable(who, list(catalogue.NAMES))
+    chosen = [(name, {}) for name in catalogue.NAMES if unavailable.get(name) != "no Linux arm64 image"]
     out = {"household": _apply_household(con, who, {"language": "en", "timezone": demo.timezone()}),
            "sizing": _apply_sizing(con, who, "off", "", start=False)[0],
-           "apps": _apply_apps(who, [(name, {}) for name in catalogue.NAMES]),
+           "apps": _apply_apps(who, chosen),
            "modules": _apply_modules(con, who, [])}
     onboard.finish(con, who)
     return {k: f"failed: {v}" if v else "set" for k, v in out.items()}
