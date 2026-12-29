@@ -2,6 +2,11 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## New installs take newer versions (5.01.3)
+
+- files: 2.1.0-stable to 2.1.1-stable.
+- resilio: 3.1.2.1076-1-ls271 to 3.1.2.1076-1-ls272.
+
 ## Help and checkboxes in app settings (5.01.2)
 
 - App settings show their help and link to HTTPS addresses in it.
