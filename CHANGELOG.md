@@ -2,6 +2,11 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Public apps in the demo (5.02.1)
+
+- Reproduce the README launcher in Chromium with the English demo data and public App Store apps.
+- ARM demo setup skips apps whose current release lacks an ARM image.
+
 ## HMC on ARM hosts (5.02.0)
 
 - HMC releases include native Linux images for amd64 and arm64 under the same tag.

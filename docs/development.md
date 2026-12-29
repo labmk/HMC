@@ -83,3 +83,13 @@ in a fresh Debian virtual machine on each architecture.
 
 Move `VERSION` on every change, add one line to `CHANGELOG.md`. The image tag is the version
 without dots.
+
+## README screenshot
+
+The HMC demo setup uses English and creates fictional member accounts. It uses the public App
+Store catalogue and starts without example documents. On ARM, demo setup skips apps whose newest
+release has no ARM image.
+
+In the app's test environment, install Playwright and its Chromium. With HMKit checked out beside
+this repository, run `python3 ../hmkit/tools/readme_shot.py docs/fixtures/readme.py` to replace
+`docs/images/main.png` using the local English fixture.
