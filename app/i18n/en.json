@@ -311,6 +311,7 @@
   "store.why.adapter": "adapter only",
   "store.why.blocked": "blocked",
   "store.why.already": "already in HMC",
+  "store.why.arm64": "Unavailable on ARM",
   "store.tier_empty": "Nothing in this tier yet.",
   "store.tier.hm": "HM apps",
   "store.tier.hm_hint": "Full control: HMC deploys and routes them, signs people in, and edits each app's own settings.",

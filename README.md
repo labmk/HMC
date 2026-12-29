@@ -42,7 +42,7 @@ python3 hmc-setup
 - One machine. HMC does not spread apps over several servers.
 - It needs the whole ports 80 and 443 of that machine, and systemd. It is not made for Docker,
   Kubernetes, a NAS or Windows.
-- The images are built for Intel and AMD processors (amd64), not for ARM.
+- HMC runs on Linux amd64 and arm64. The App Store checks ARM availability for HM apps.
 - The pages are in English, German and Russian.
 - Without Cloudflare, HMC makes its own certificate, and each browser warns until you trust it.
 

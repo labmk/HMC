@@ -21,6 +21,15 @@ class Error(RuntimeError):
     pass
 
 
+class UnsupportedPlatform(Error):
+    pass
+
+
+def architecture() -> str:
+    machine = platform.machine()
+    return ARCH.get(machine, machine)
+
+
 def _get(url: str, auth: str = "", accept: str = "") -> tuple[bytes, dict]:
     req = urllib.request.Request(url, headers={"Accept": accept} if accept else {})
     if auth:
@@ -71,17 +80,20 @@ def labels(image: str, login: str = "") -> tuple[str, dict]:
             body, head = _get(f"{base}/manifests/{tag}", auth, accept)
         digest = next((v for k, v in head.items() if k.lower() == "docker-content-digest"), "")
         doc = json.loads(body)
+        arch = architecture()
         if "manifests" in doc:
-            arch = ARCH.get(platform.machine(), platform.machine())
             one = next((m["digest"] for m in doc["manifests"]
-                        if (m.get("platform") or {}).get("architecture") == arch), "")
+                        if (m.get("platform") or {}).get("architecture") == arch
+                        and (m.get("platform") or {}).get("os", "linux") == "linux"), "")
             if not DIGEST.match(one):
-                raise Error(f"no {arch} image")
+                raise UnsupportedPlatform(f"no Linux {arch} image")
             doc = json.loads(_get(f"{base}/manifests/{one}", auth, accept)[0])
         blob = doc["config"]["digest"]
         if not DIGEST.match(blob):
             raise Error("a manifest without a config")
         conf = json.loads(_get(f"{base}/blobs/{blob}", auth)[0])
+        if conf.get("architecture", arch) != arch or conf.get("os", "linux") != "linux":
+            raise UnsupportedPlatform(f"no Linux {arch} image")
         return digest, (conf.get("config") or {}).get("Labels") or {}
     except urllib.error.HTTPError as e:
         raise Error(f"the registry answered {e.code}") from None

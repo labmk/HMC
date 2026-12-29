@@ -1,0 +1,150 @@
+name: Native container images
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        required: true
+        type: string
+      containerfile:
+        default: Dockerfile
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ inputs.image }}
+      CONTAINERFILE: ${{ inputs.containerfile }}
+      ARCH: ${{ matrix.architecture }}
+      RELEASE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build on the native runner
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver=$(cat VERSION)
+          context=$(mktemp -d)
+          git archive HEAD | tar -x -C "$context"
+          if [[ -f "$context/.containerignore" && ! -f "$context/.dockerignore" ]]; then
+            cp "$context/.containerignore" "$context/.dockerignore"
+          fi
+          docker buildx create --use --driver docker-container
+          output=(--load --tag "$IMAGE:ci")
+          if [[ "$RELEASE" == true ]]; then
+            printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            output=(--output "type=registry,name=$IMAGE,push-by-digest=true,name-canonical=true,oci-mediatypes=true")
+          fi
+          labels=()
+          if [[ -f hm-deploy.json ]]; then
+            labels+=(--label "hm.deploy=$(jq -c . hm-deploy.json)")
+          fi
+          docker buildx build --platform "linux/$ARCH" --provenance=false --sbom=false \
+            --label org.opencontainers.image.version="$ver" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label "hm.changes=$(python3 vendor/hmkit/tools/changes-label)" \
+            "${labels[@]}" "${output[@]}" --metadata-file "$RUNNER_TEMP/build.json" \
+            --file "$context/$CONTAINERFILE" "$context"
+          if [[ "$RELEASE" == true ]]; then
+            jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' \
+              "$RUNNER_TEMP/build.json" > "$RUNNER_TEMP/image-digest"
+          else
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:ci")" = "linux/$ARCH"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: env.RELEASE == 'true'
+        with:
+          name: image-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/image-digest
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: container-release-${{ inputs.image }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+      - name: Publish the release index once
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(tr -d '.\n' < VERSION)"
+          release="$IMAGE:$tag"
+          auth=$(mktemp)
+          printf '{}' > "$auth"
+          trap 'rm -f "$auth"' EXIT
+          printf '%s' "$TOKEN" | skopeo login --authfile "$auth" -u "$GITHUB_ACTOR" --password-stdin ghcr.io
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          inspect() { skopeo inspect --authfile "$auth" "$@"; }
+          check_index() {
+            local index="$1"
+            local digest arch
+            jq -e '(.manifests | length) == 2 and
+              ([.manifests[].platform | [.os, .architecture]] | sort) ==
+              [["linux", "amd64"], ["linux", "arm64"]]' <<< "$index" >/dev/null || return 1
+            for arch in amd64 arm64; do
+              digest=$(jq -er --arg arch "$arch" '.manifests[] |
+                select(.platform.architecture == $arch) | .digest' <<< "$index")
+              inspect --config "docker://$IMAGE@$digest" | jq -e --arg rev "$GITHUB_SHA" --arg arch "$arch" '
+                .os == "linux" and .architecture == $arch and
+                .config.Labels["org.opencontainers.image.revision"] == $rev' >/dev/null || return 1
+            done
+          }
+
+          if existing=$(inspect --raw "docker://$release" 2>"$RUNNER_TEMP/inspect.err"); then
+            if ! check_index "$existing"; then
+              echo "$release is already published with different contents; move VERSION." >&2
+              exit 1
+            fi
+            echo "$release is already published from this commit."
+            exit 0
+          elif ! grep -qi 'manifest unknown' "$RUNNER_TEMP/inspect.err"; then
+            cat "$RUNNER_TEMP/inspect.err" >&2
+            exit 1
+          fi
+
+          sources=()
+          for arch in amd64 arm64; do
+            read -r digest < "$RUNNER_TEMP/images/image-$arch/image-digest"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            sources+=("$IMAGE@$digest")
+          done
+          candidate=$(docker buildx imagetools create --dry-run "${sources[@]}")
+          check_index "$candidate"
+          docker buildx imagetools create --tag "$release" "${sources[@]}"
+          check_index "$(inspect --raw "docker://$release")"

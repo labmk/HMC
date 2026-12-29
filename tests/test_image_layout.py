@@ -7,6 +7,8 @@ excludes it would fail only on a host.
 import fnmatch
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 AGENT_FILES = ["agent/hmc_agent.py", "agent/driver/quadlet.py", "agent/hmc-agent.service"]
 
@@ -29,11 +31,17 @@ def test_build_context_keeps_agent():
 
 
 def test_publish_only_from_main_after_suite():
-    ci = (ROOT / ".github/workflows/ci.yml").read_text()
-    publish = ci.split("\n  publish:\n", 1)[1]
-    assert "needs: tests" in publish
-    assert publish.count("github.ref == 'refs/heads/main'") == 1
-    assert "secrets.GITHUB_TOKEN" in publish
+    workflows = ROOT / ".github/workflows"
+    caller = yaml.safe_load((workflows / "ci.yml").read_text())["jobs"]["images"]
+    assert caller["needs"] == "tests"
+    assert caller["uses"] == "./.github/workflows/container-images.yml"
+
+    jobs = yaml.safe_load((workflows / "container-images.yml").read_text())["jobs"]
+    assert jobs["publish"]["needs"] == "build"
+    main_only = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    assert jobs["publish"]["if"] == main_only
+    assert jobs["build"]["env"]["RELEASE"] == "${{ " + main_only + " }}"
+    assert {row["architecture"] for row in jobs["build"]["strategy"]["matrix"]["include"]} == {"arm64", "amd64"}
 
 
 def test_agent_unit_leaves_its_directory_to_the_agent():

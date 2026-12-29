@@ -311,6 +311,7 @@
   "store.why.adapter": "nur Adapter",
   "store.why.blocked": "blockiert",
   "store.why.already": "schon in HMC",
+  "store.why.arm64": "Auf ARM nicht verfügbar",
   "store.tier_empty": "In dieser Stufe noch nichts.",
   "store.tier.hm": "HM-Apps",
   "store.tier.hm_hint": "Volle Kontrolle: HMC stellt sie bereit und leitet sie weiter, meldet Personen an und bearbeitet die eigenen Einstellungen jeder App.",

@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import ipaddress
 import json
+import platform
 import secrets as _secrets
 import socket
 import sys
@@ -877,21 +878,34 @@ def hm_icon(name: str) -> str | None:
     return iconset.file("hmfoto" if name == "hmedia" else name)
 
 
-def hm_rows(con) -> list[dict]:
+def arm_unavailable(who: str, names: list[str]) -> dict[str, str]:
+    """Unavailable HM releases on ARM, using the same read as the installer."""
+    if not names or platform.system() != "Linux" or platform.machine() not in ("aarch64", "arm64"):
+        return {}
+    try:
+        apps = agent.read(who, "catalogue", names=names)["apps"]
+    except agent.Error as exc:
+        return dict.fromkeys(names, str(exc))
+    return {name: why for name in names if (why := _why(apps.get(name) or {}))}
+
+
+def hm_rows(con, who: str | None = None, product: str | None = None) -> list[dict]:
     """The HM apps tier: our own apps (NAMES), in entry_rows' shape. Installed from the image's
     label by install(), the first setup's path, not install_product()."""
     here = taken(con)
+    names = [product] if product else list(NAMES)
+    unavailable = arm_unavailable(who, names) if who else {}
     # Installed, an HM app is still offered: a further instance under its own name (HMC#670).
     return [{"product": n, "title": n, "summary": SUMMARY[n], "cannot": [], "apps": [n], "tile": True,
-             "icon": hm_icon(n), "why": None, "installed": n in here, "tier": "hm", "deploy": True,
+             "icon": hm_icon(n), "why": unavailable.get(n), "installed": n in here, "tier": "hm", "deploy": True,
              "instances": instances(con, n)}
-            for n in NAMES]
+            for n in names]
 
 
-def sections(con) -> list[tuple[tuple, list[dict]]]:
+def sections(con, who: str | None = None) -> list[tuple[tuple, list[dict]]]:
     """[(TIERS row, rows)], every tier listed, an empty one too. An adapter-only entry (no
     deploy) is not in any: the catalogue offers only what HMC deploys."""
-    rows = hm_rows(con) + [c for c in entry_rows(con) if c["deploy"]]
+    rows = hm_rows(con, who) + [c for c in entry_rows(con) if c["deploy"]]
     return [(t, [c for c in rows if c["tier"] == t[0]]) for t in TIERS]
 
 
