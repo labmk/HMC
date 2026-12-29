@@ -42,9 +42,10 @@ if sudo test -c /dev/kvm; then
 else
   acceleration=(-accel tcg,thread=multi -cpu max)
 fi
+# The guest boots from its disk. The ARM runner has no optional iPXE ROM.
 sudo "$qemu" "${machine_flags[@]}" "${acceleration[@]}" -smp 4 -m 12288 \
   -drive file=disk.qcow2,if=virtio -drive file=seed.iso,if=virtio,format=raw \
-  -netdev user,id=network,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=network \
+  -netdev user,id=network,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=network,rombar=0,romfile= \
   -display none -serial file:console.log -daemonize -pidfile vm.pid
 ssh_vm=(ssh -p 2222 -i "$work/key" -o BatchMode=yes -o ConnectTimeout=3
   -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/known_hosts" hmtest@127.0.0.1)
