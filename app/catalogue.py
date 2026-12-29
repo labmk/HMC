@@ -880,7 +880,7 @@ def hm_icon(name: str) -> str | None:
 
 def arm_unavailable(who: str, names: list[str]) -> dict[str, str]:
     """Unavailable HM releases on ARM, using the same read as the installer."""
-    if platform.machine() not in ("aarch64", "arm64") or not names:
+    if not names or platform.system() != "Linux" or platform.machine() not in ("aarch64", "arm64"):
         return {}
     try:
         apps = agent.read(who, "catalogue", names=names)["apps"]

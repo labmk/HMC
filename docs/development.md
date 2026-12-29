@@ -75,7 +75,9 @@ installed; `tests/test_sizing.py` checks the format.
 `.github/workflows/`: the suite on a pull request and on main, then the image
 `ghcr.io/labmk/hmc:v<VERSION without dots>` with the installer inside. The image workflow builds on native amd64 and arm64 runners and publishes
 a single index after both images are ready. Each image keeps its own release labels. A previously
-published tag is accepted only when both images come from the same commit.
+published tag is accepted only when both images come from the same commit. Run **Clean Debian
+install** from the Actions page with the published tag to install and open HMC, HMTree and HMTrip
+in a fresh Debian virtual machine on each architecture.
 
 ## Release
 
