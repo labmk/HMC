@@ -44,6 +44,9 @@ jobs:
           ver=$(cat VERSION)
           context=$(mktemp -d)
           git archive HEAD | tar -x -C "$context"
+          if [[ -f "$context/.containerignore" && ! -f "$context/.dockerignore" ]]; then
+            cp "$context/.containerignore" "$context/.dockerignore"
+          fi
           docker buildx create --use --driver docker-container
           output=(--load --tag "$IMAGE:ci")
           if [[ "$RELEASE" == true ]]; then
