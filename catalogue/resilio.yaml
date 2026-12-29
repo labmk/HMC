@@ -21,7 +21,7 @@ apps:
     admin_page: "{lan}/gui/"
     files: [config/sync.conf]
     manifest:
-      image: lscr.io/linuxserver/resilio-sync:3.1.2.1076-1-ls271
+      image: lscr.io/linuxserver/resilio-sync:3.1.2.1076-1-ls272
       ports:
         - {container: 8888, host: 8888}
         - {container: 55555, host: 55555, protocol: both}

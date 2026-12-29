@@ -42,7 +42,7 @@ apps:
     manifest:
       # docker.io/gtstef/filebrowser is the product's Docker Hub repository (its README links it);
       # the same image is ghcr.io/gtsteffaniak/filebrowser. Pinned to a stable release, never a moving tag.
-      image: docker.io/gtstef/filebrowser:2.1.0-stable
+      image: docker.io/gtstef/filebrowser:2.1.1-stable
       # a host folder (Resilio's tree) is granted to a rootful app only (agent/grants.json)
       rootful: true
       # Resilio's container user (uid 1000) is host uid 887431 under hmapps's subuid range on homesrv,
