@@ -3,8 +3,8 @@
 Every app HMC deploys, and HMC itself, takes a release on its own inside the update window
 (`updates.window`, local time) unless it is opted out (`updates.off`, System > Operations >
 Updates). Only what the updates module calls `update` (a minor or patch within the running
-major, updates.decide) goes on its own; a `hold` (a major, a 0.x minor) still waits for a person
-to read its notes, and `floating` names no version to go to.
+major, or any step of a catalogue entry with `latest`, updates.decide) goes on its own; a `hold`
+(a major, a 0.x minor) still waits for a person to read its notes, and `floating` names no version to go to.
 
 **A failed automatic update is rolled back automatically**, both ways it can fail:
 

@@ -2,6 +2,11 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Zerobyte always takes the latest release (5.01.1)
+
+- A new install of zerobyte starts with 0.47.1.
+- A catalogue entry can say `latest: true`: no release of that product waits for a decision, majors included.
+
 ## HMC can move to another image repository (5.01.0)
 
 - HMC's own entry has **Image repository**: the same version from another address, with the way back if it is not healthy.

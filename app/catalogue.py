@@ -434,6 +434,7 @@ _APP_OPT = {"admin", "key", "setup",   # S7a D2: the break-glass secret and the 
             "files",                    # hm#325 step 3: its configuration files (appfiles.py)
             "notes",                    # where its releases are written (releasenotes.py)
             "line",                     # the newest release line it is supported on (updates.in_line)
+            "latest",                   # true: majors and 0.x minors need no decision (updates.decide)
             "mounts",                   # a person's list of further host folders (mounts.py)
             "admin_page"}               # its admin page, linked from HMC (below, ADMIN_PAGE)
 _NOTES = re.compile(r"^(github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|https://\S+)$")
@@ -563,6 +564,8 @@ def entry_errors(doc, product: str | None = None) -> list[str]:
         if "line" in a and not (isinstance(a["line"], str) and _LINE.match(a["line"])
                                 and updates.in_line(tag, a["line"])):
             errs.append(f"{at}.line: a quoted major or major.minor that the pinned tag is in")
+        if "latest" in a and a["latest"] is not True:
+            errs.append(f"{at}.latest: true, or left out")
         errs += _files_errors(at, a)
         errs += _key_errors(at, a, si)
         errs += _setup_errors(at, a)

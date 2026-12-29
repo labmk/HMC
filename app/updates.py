@@ -93,10 +93,10 @@ def _tag(image: str | None) -> str:
     return (image or "").rpartition(":")[2]
 
 
-def decide(running: str | None, tags, error: str | None = None) -> dict:
+def decide(running: str | None, tags, error: str | None = None, latest: bool = False) -> dict:
     """{decision, newest, reason}. `error` is a failed listing: a numbered tag is then held
     (nothing says the newest is safe) and an unnumbered one floats; never `current` on no
-    evidence."""
+    evidence. `latest` is the catalogue entry's standing approval: no step is held."""
     running = running or ""
     cur = numbers(running)
     if error:
@@ -117,6 +117,8 @@ def decide(running: str | None, tags, error: str | None = None) -> dict:
     if not up:
         return {"decision": "current", "newest": None, "reason": "nothing newer listed"}
     new = numbers(up[0])
+    if latest and (new[0] != cur[0] or cur[0] == 0 and new[1] != cur[1]):
+        return {"decision": "update", "newest": up[0], "reason": "its entry always takes the latest release"}
     if new[0] != cur[0]:
         return {"decision": "hold", "newest": up[0], "reason": f"major {cur[0]} to {new[0]}: read its release notes"}
     if cur[0] == 0 and new[1] != cur[1]:
