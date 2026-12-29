@@ -2,6 +2,12 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Help and checkboxes in app settings (5.01.2)
+
+- App settings show their help and link to HTTPS addresses in it.
+- Checkboxes save both states and show who checked them and when.
+- Dropdowns show the app's labels for choices when supplied.
+
 ## Zerobyte always takes the latest release (5.01.1)
 
 - A new install of zerobyte starts with 0.47.1.

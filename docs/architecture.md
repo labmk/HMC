@@ -162,6 +162,8 @@ answer either: a page slower than the 4 s deadline (one waiting on an app) still
 
 - An app declares its settings in its contract document; HMC renders them, stores the values in
   `app_values`, and the app pulls them from `app/state` with its own app key. One owner per setting. `household` lists every enabled person; an app declaring `birth_date` in `profile` gets it on each entry (`appstate.household`).
+- The web form escapes declared help and links HTTPS addresses in it. A saved checked box shows
+  the actor and time from `app_values` on the administrator's page.
 - A value may be a reference to a central entry (time zone, language, theme, home), so a value
   changed once reaches every app that holds it.
 - A cloud provider's key is one central entry per provider (`llm/openai`, `llm/anthropic`,

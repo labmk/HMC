@@ -8,7 +8,7 @@ import datetime
 import json
 import re
 import sqlite3
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 import time
 from contextvars import ContextVar
 from html import escape
@@ -3677,7 +3677,8 @@ def persons_page(user, row, got: dict | None, household: list, error: str = "", 
 
 
 def central_app(user, row, schema: dict, values: dict, refs: dict, held: dict | None = None,
-                error: str = "", flash: str = "", embedded: bool = False, place: str = "") -> str:
+                error: str = "", flash: str = "", embedded: bool = False, place: str = "",
+                checked_by: dict | None = None) -> str:
     """schema: the app's `settings/schema` document. values: its `settings/config` `values`.
     refs: {kind_or_id: [ref rows]}, already resolved per setting by the caller. held: HMC's own
     holdings for this app, {key: row}, which ref a setting uses. The app's own Settings
@@ -3686,10 +3687,17 @@ def central_app(user, row, schema: dict, values: dict, refs: dict, held: dict | 
     err = f'<p class="hmc-error" role="alert">{e(error)}</p>' if error else ""
     groups: dict[str, list[str]] = {}
     for s in schema.get("settings", []):
+        key = s["key"]
+        help_text = s.get("help")
+        help_html = (f'<p class="hmc-muted hmc-wrap">{_setting_help(help_text)}</p>'
+                     if isinstance(help_text, str) and help_text else "")
+        saved = (checked_by or {}).get(key) if s["type"] == "bool" else None
+        if saved and values.get(key, {}).get("value") is True:
+            help_html += f'<p class="hmc-hint" data-status>{e(t("as.checked_by", actor=saved["set_by"], when=_when(saved["set_at"])))}</p>'
         # Schema metadata stays separate from configured values and read-only state.
-        row_html = (f'<div data-setting-label="{e(s["label"])}" data-setting-key="{e(s["key"])}" '
+        row_html = (f'<div data-setting-label="{e(s["label"])}" data-setting-key="{e(key)}" '
                     f'data-setting-description="{e(s.get("description") or s.get("hint") or "")}">'
-                    + _setting_row(s, values, refs, held.get(s["key"])) + '</div>')
+                    + _setting_row(s, values, refs, held.get(key)) + help_html + '</div>')
         groups.setdefault(s.get("group") or "settings", []).append(row_html)
     # Named groups on the app's page, not folds (HMC#314): an always-open fold only groups, and
     # a group of rows is not a fold to open (hmkit blocks/settings.md).
@@ -3707,19 +3715,35 @@ def central_app(user, row, schema: dict, values: dict, refs: dict, held: dict | 
                   back=f"/_hmc/registry/{quote(row['app'])}{part_}")
 
 
+def _setting_help(help_text: str) -> str:
+    parts = re.split(r'''(?<![\w:/])\b(https://[^\s<>"'\\\x00-\x1f]+)''', help_text, flags=re.IGNORECASE)
+    for i, part in enumerate(parts):
+        parts[i] = e(part)
+        if i % 2 == 0:
+            continue
+        url = part.rstrip(".,;:!?)]}")
+        try:
+            address = urlsplit(url)
+            if address.hostname and address.username is None:
+                parts[i] = f'<a href="{e(url)}" rel="noopener">{e(url)}</a>{e(part[len(url):])}'
+        except ValueError:
+            pass
+    return "".join(parts)
+
+
 def _setting_input(s: dict, value) -> str:
-    """The control for an app's literal value, by its declared type (contract §6). Every type
-    was a text box, and a bool read back as "True", which Save coerced to false: saving any
-    other field of the form switched the app's bool settings off. enum and bool are dropdowns,
-    int a number field, url a url field; only string stays text."""
+    """The control for an app's literal value, by its declared type (contract §6)."""
     key, typ = s["key"], s["type"]
     name, fid = f"value:{key}", f"value-{key}"
     if typ == "bool":
-        cur = "true" if value is True or str(value).lower() in ("1", "true", "on", "yes") else "false"
-        return select_field("", name, [("true", t("as.yes")), ("false", t("as.no"))], cur, fid, title=s["label"])
+        checked = " checked" if str(value).lower() in ("1", "true", "on", "yes") else ""
+        return (f'<input type="hidden" name="checkbox:{e(key)}" value="1">'
+                f'<label class="hmc-check"><input type="checkbox" id="{e(fid)}" name="{e(name)}"'
+                f' value="true"{checked}> {e(s["label"])}</label>')
     if typ == "enum":
         cur = "" if value is None else str(value)
-        opts = [(str(c), str(c)) for c in s.get("choices") or []]
+        labels = s.get("choices_labels") or {}
+        opts = [(str(c), labels.get(str(c), str(c))) for c in s.get("choices") or []]
         if cur not in [c for c, _ in opts]:
             opts.insert(0, (cur, cur or t("set.opt.unset")))
         return select_field("", name, opts, cur, fid, title=s["label"])
@@ -3785,7 +3809,8 @@ def _setting_row(s: dict, values: dict, refs: dict, holding=None) -> str:
         shown = t("as.costs", n=len(cur.get("models") or {}), date=cur.get("as_of", "?")) if cur else t("ref.not_set")
         return (f'<div class="field"><label>{e(s["label"])}</label>'
                f'{chooser}<p class="hmc-hint" data-status>{e(shown)}. {_set_under("models", t("as.models"), prices=True)}</p></div>')
-    return f'<div class="field"><label>{e(s["label"])}</label>{chooser}{_setting_input(s, v.get("value"))}</div>'
+    label = "" if typ == "bool" else f'<label>{e(s["label"])}</label>'
+    return f'<div class="field">{label}{chooser}{_setting_input(s, v.get("value"))}</div>'
 
 
 def oidc_stop(user, message: str) -> str:

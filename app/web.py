@@ -11563,9 +11563,11 @@ def central_app_page(app_: str, request: Request):
         cfg = _app_config(con, row, items)
         refs_by_setting = {s["ref"]: central.eligible_refs(con, s["ref"]) for s in items if s.get("ref")}
         held = {h["key"]: h for h in central.holdings_for_app(con, app_)}
+        checked_by = {r["key"]: r for r in con.execute(
+            "SELECT key, set_by, set_at FROM app_values WHERE app=? AND value_json='true'", (app_,))}
         return _html(pages.scope_ids(pages.central_app(user, row, {"settings": items}, cfg["values"], refs_by_setting,
                                        held, flash=_msg(request), embedded=request.query_params.get("fragment") == "1",
-                                       place=place), app_ + "-config" + (f"-{place}" if place else "")))
+                                       place=place, checked_by=checked_by), app_ + "-config" + (f"-{place}" if place else "")))
     finally:
         con.close()
 
@@ -11607,15 +11609,19 @@ async def central_app_save(app_: str, request: Request):
                 continue
             if existing:
                 release.append(key)
-            if f"value:{key}" not in f:
+            name = f"value:{key}"
+            if name not in f and not (s["type"] == "bool" and f"checkbox:{key}" in f):
                 continue
-            val = f.get(f"value:{key}", "")
+            val = f.get(name, "")
             if s["type"] == "secret":
                 if val:
                     literal[key] = val
                 continue
             value = _coerce_setting(val, s["type"])
-            if existing or (current.get(key) or {}).get("value") != value:
+            previous = (current.get(key) or {}).get("value")
+            if name not in f and previous is None and not existing:
+                continue  # An unset checkbox also looks unchecked.
+            if existing or previous != value:
                 literal[key] = value        # released from a holding: the typed value is now its own
         problem = appstate.store(con, user["handle"], app_, items, literal) if literal else None
         if problem:

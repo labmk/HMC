@@ -66,6 +66,11 @@ Only small updates install themselves. A failed update is taken back.
 Open the app's page, **Redeploy and uninstall**. HMC makes a last snapshot and keeps the data.
 Installing the app again under the same name brings it back.
 
+### Change an app's settings
+
+Open the app's page under **Apps**, then **Settings**. Help appears beside the setting it describes.
+Check or clear a box and choose **Save**. A saved checked box shows who checked it and when.
+
 ### Manage files on the server
 
 The **Files** app in the App Store shows folders of the server to administrators. Its settings add
