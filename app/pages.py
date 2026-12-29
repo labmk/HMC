@@ -2106,7 +2106,8 @@ def catalogue_page(user, sections: list, error: str = "") -> str:
 def store_why(word: str) -> str:
     """A tile's note: catalogue's reason word (`blocked`, ...) in the request's language."""
     return {"adapter only": t("store.why.adapter"), "blocked": t("store.why.blocked"),
-            "already in HMC": t("store.why.already")}.get(word, word)
+            "already in HMC": t("store.why.already"),
+            "no Linux arm64 image": t("store.why.arm64")}.get(word, word)
 
 
 def tier_say(key: str, english: str, part: str = "title") -> str:

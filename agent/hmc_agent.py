@@ -30,10 +30,13 @@ import struct
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+
+from driver.registry import architecture
 
 CONFIG = Path(os.environ.get("HMC_AGENT_CONFIG", "/etc/hmc-agent/agent.json"))
 ALLOW = Path(os.environ.get("HMC_AGENT_ALLOW", "/etc/hmc-agent/allow.json"))
@@ -2828,17 +2831,29 @@ def v_catalogue(cfg, allow, drv, req):
             or len(set(names)) != len(names)):
         raise Refused(f"names: 1 to {CATALOGUE_MAX} distinct app names")
     prefix = _catalogue_prefix(cfg, allow)
-    out = {}
-    for n in names:
+    user = cfg["rootless_user"]
+    arm = architecture() == "arm64"
+
+    def releases(n):
         repo = prefix + n
         row = {"repo": repo, "tags": [], "error": None}
         try:
-            tags = {t for t in drv.remote_tags(cfg["rootless_user"], repo) if IMAGE_TAG.match(t)}
-            row["tags"] = sorted(tags, key=_tag_key, reverse=True)[:5]
+            tags = {t for t in drv.remote_tags(user, repo) if IMAGE_TAG.match(t)}
+            latest = sorted(tags, key=_tag_key, reverse=True)[:5]
+            if arm and latest:
+                # The App Store installs the newest release. Check its platform before any pull.
+                drv.image_labels(user, f"{repo}:{latest[0]}")
+            row["tags"] = latest
         except drv.Failed as e:
             row["error"] = str(e)[:200]
-        out[n] = row
-    return {"prefix": prefix, "apps": out}
+        return n, row
+
+    if arm and len(names) > 1:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = dict(pool.map(releases, names))
+    else:
+        rows = dict(map(releases, names))
+    return {"prefix": prefix, "apps": rows}
 
 
 def v_deploy_label(cfg, allow, drv, req):

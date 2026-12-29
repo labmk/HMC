@@ -615,6 +615,8 @@ class QuadletDriver:
             auths = {}
         try:
             return registry.labels(image, registry.login_of(auths, image.partition("/")[0]))
+        except registry.UnsupportedPlatform as why:
+            raise Failed(str(why)) from None
         except registry.Error as why:
             try:
                 out = self._run_as(user, ["podman", "image", "inspect", "--format",

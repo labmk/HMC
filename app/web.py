@@ -733,7 +733,7 @@ def api_ops_catalogue_product(product: str, request: Request):
         if early:
             return early
         hm = product in catalogue.NAMES     # an HM app (HMC#311): no versions, its newest tag
-        found = {c["product"]: c for c in (catalogue.hm_rows(con) if hm else catalogue.entry_rows(con))
+        found = {c["product"]: c for c in (catalogue.hm_rows(con, row["actor"], product) if hm else catalogue.entry_rows(con))
                  if c["deploy"] or hm}.get(product)
         if not found:
             return _not_found()
@@ -2526,6 +2526,9 @@ def _apply_apps(handle: str, chosen: list[tuple[str, dict]]) -> str | None:
     bad = [c[0] for c in chosen if c[0] not in catalogue.NAMES]
     if bad:
         return f"Not in the catalogue: {', '.join(bad)}."
+    unavailable = catalogue.arm_unavailable(handle, list(dict.fromkeys(c[0] for c in chosen)))
+    if unavailable:
+        return "; ".join(f"{app}: {why}" for app, why in unavailable.items())
     if chosen and not catalogue.install(chosen, handle, signer().jwks(), _issue):
         return "An install of apps is already running; see Operations."
     return None
@@ -8988,7 +8991,7 @@ def _product_html(con, user, product: str, error: str = "", asked=None) -> str |
     instance request for this product (HMC#670), which fills the install form."""
     if product in catalogue.NAMES:
         # an HM app (HMC#311): installed at its newest tag from the image's label, no picker
-        found = {c["product"]: c for c in catalogue.hm_rows(con)}[product]
+        found = catalogue.hm_rows(con, user["handle"], product)[0]
         r = instreq.get(con, asked) if asked else None
         r = r if r and r["product"] == product and r["state"] == "open" else None
         if r:
@@ -9481,14 +9484,14 @@ async def registry_menu_send(app_: str, ident: str, request: Request):
 
 @app.get("/_hmc/registry/catalogue")
 def registry_catalogue(request: Request):
-    """The Apps catalogue's tiles: no agent call, so it opens at once."""
+    """The Apps catalogue tiles, with HM release availability on ARM hosts."""
     con = _con()
     try:
         user, early = _page_user(request, con, admin=True)
         if early:
             return early
         try:
-            rows, error = catalogue.sections(con), ""
+            rows, error = catalogue.sections(con, user["handle"]), ""
         except ValueError as e:          # a bad entry is a bug here; the page still opens
             rows, error = [], str(e)
         return _html(pages.catalogue_page(user, rows, error=error))

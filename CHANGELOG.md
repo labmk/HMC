@@ -2,6 +2,11 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## HMC on ARM hosts (5.02.0)
+
+- HMC releases include native Linux images for amd64 and arm64 under the same tag.
+- App Store checks the image for an ARM host before installing an HM app.
+
 ## New installs take newer versions (5.01.3)
 
 - files: 2.1.0-stable to 2.1.1-stable.

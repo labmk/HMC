@@ -104,3 +104,22 @@ def test_tags_like_lists_the_same_shape_newest_by_number(env):
     out = call("tags", repo="ghcr.io/labmk/x", like="v3.15.0")["out"]
     assert out["tags"] == ["v10.0.1", "v3.15.0", "v3.9.0"]
     assert "like" in call("tags", repo="ghcr.io/labmk/x", like="a b")["error"]
+
+
+def test_arm_catalogue_checks_the_latest_tag_without_pulling(env, monkeypatch):
+    cfg, drv, call, _ = env
+    monkeypatch.setattr(A, "architecture", lambda: "arm64")
+    drv.remote_by = {"ghcr.io/labmk/hmtrip": ["v3170", "v3180"], "ghcr.io/labmk/hmbi": ["v1900"]}
+
+    def labels(user, image):
+        if image == "ghcr.io/labmk/hmbi:v1900":
+            raise drv.Failed("no Linux arm64 image")
+        assert (user, image) == (cfg["rootless_user"], "ghcr.io/labmk/hmtrip:v3180")
+        return drv.digest, {}
+
+    monkeypatch.setattr(drv, "image_labels", labels)
+    apps = call("catalogue", names=["hmtrip", "hmbi"])["out"]["apps"]
+    assert apps["hmtrip"]["tags"][0] == "v3180"
+    assert apps["hmbi"]["tags"] == []
+    assert apps["hmbi"]["error"] == "no Linux arm64 image"
+    assert not [c for c in drv.calls if c[0].startswith("pull")]

@@ -76,3 +76,21 @@ def test_login_of():
     assert registry.login_of({"auths": {"reg.example": {"auth": LOGIN}}}, "reg.example") == LOGIN
     assert registry.login_of({"auths": {"reg.example": {"auth": "not base64\r\n"}}}, "reg.example") == ""
     assert registry.login_of({}, "reg.example") == ""
+
+
+@pytest.mark.parametrize("index", [True, False])
+def test_an_amd64_only_release_is_unavailable_for_arm(web, monkeypatch, index):
+    monkeypatch.setattr(registry.platform, "machine", lambda: "aarch64")
+    get = registry._get
+
+    def amd64_only(url, *args, **kwargs):
+        if url.endswith("/manifests/v1"):
+            body = {"manifests": [{"digest": AMD, "platform": {"os": "linux", "architecture": "amd64"}}]}
+            return json.dumps(body if index else {"config": {"digest": CONF}}).encode(), {}
+        if url.endswith("/blobs/" + CONF):
+            return json.dumps({"architecture": "amd64", "os": "linux"}).encode(), {}
+        return get(url, *args, **kwargs)
+
+    monkeypatch.setattr(registry, "_get", amd64_only)
+    with pytest.raises(registry.UnsupportedPlatform, match="no Linux arm64 image"):
+        registry.labels("reg.example/o/x:v1", LOGIN)
