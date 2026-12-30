@@ -65,7 +65,8 @@ test "$(dpkg --print-architecture)" = "$arch"
 printf 'Debian package architecture: %s (%s)\n' "$arch" "$(uname -m)"
 printf 'Installing the guest dependencies\n'
 sudo apt-get -qq update
-sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends podman passt uidmap dbus-user-session python3 curl openssl iproute2 >packages.log 2>&1 || { tail -n 12 packages.log; exit 1; }
+# Keep Debian's recommended networking packages, including nftables for netavark.
+sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y podman passt uidmap dbus-user-session python3 curl openssl iproute2 >packages.log 2>&1 || { tail -n 12 packages.log; exit 1; }
 podman --version
 sudo ip route add prohibit 10.0.0.0/8
 sudo ip route add prohibit 172.16.0.0/12
