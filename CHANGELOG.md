@@ -5,6 +5,7 @@ One section per release, newest first; majors 3 and earlier are in the `the arch
 ## Diagnose Debian install checks (5.02.4)
 
 - Include the rootless HMC service and local health probes when setup fails in a clean Debian guest.
+- Use a Cortex-A72 CPU model when the ARM guest runs without hardware acceleration.
 
 ## Documentation (5.02.3)
 
