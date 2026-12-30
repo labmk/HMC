@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Documentation (5.02.5)
+
+- Shorten the architecture overview and document settings, routing, models and push in their guides.
+
 ## Diagnose Debian install checks (5.02.4)
 
 - Include the rootless HMC service and local health probes when setup fails in a clean Debian guest.

@@ -127,7 +127,9 @@ The household picks a grade in System, Space, Solution size:
 ## Updates
 
 Automatic updates take minor and patch releases of every app and HMC inside a time window, each
-opted out by a switch; a failed one is rolled back. HMC's own update goes through the agent.
+opted out by a switch. HMC rolls back a pod that misses its start deadline. If it starts
+and then fails its health check, HMC raises an alarm and retains the snapshot for a restore.
+HMC's own update goes through the agent.
 Images come from the repository each one names. To move HMC to another: add its address to the agent's
 Registries, then HMC's own entry, Image repository. The version stays; updates and the App Store's HM
 apps follow the new address. An app moves in its Deployment settings, then Update at the same version.
@@ -184,3 +186,11 @@ the query is never logged. An app's `app/state` long poll counts only the time i
 
 A restart that fails waits up to 90 s for the unit's own `Restart=on-failure` before the operation
 fails; a failure names podman's reason (an old container that did not stop, a pod still present).
+
+## Push delivery
+
+HMC's push worker runs independently of the slower Attention poll. The database
+tracks occurrences in `push_items` and deliveries in `push_sent`. A brief absence of
+an Attention item during restart keeps the same occurrence. Registration follows
+the person's login epoch. The private APNs key is stored in
+`DATA/keys/push-apns.json` and delivers only to apps signed by its Apple team.

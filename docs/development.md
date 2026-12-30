@@ -96,3 +96,59 @@ release has no ARM image.
 In the app's test environment, install Playwright and its Chromium. With HMKit checked out beside
 this repository, run `python3 ../hmkit/tools/readme_shot.py docs/fixtures/readme.py` to replace
 `docs/images/main.png` using the local English fixture.
+
+## Settings menus and search
+
+HMC places its own sections under **Run by HMC**. The app supplies its own nodes and
+optional plugins. `apppage.py` and `appmenu.py` keep one canonical URL per node, with
+Back returning to its parent. HMC fetches the node when its page opens. Failed form
+posts return to the same node with the entered values.
+
+`pages.menu_rows` renders resource rows and their item actions. Node commands use
+`?command=<id>` and the normal form and confirmation rules. A command that returns
+a one-time value uses a full page. The browser replaces the affected
+`data-menu-node` after a successful inline action and keeps the scroll position.
+Focus, unsaved edits and dialogs pause background refresh.
+
+Update `searchindex.py` when adding a searchable label or field. Its
+`/_hmc/search/index` response is administrator-only and exposes labels, trails, URLs
+and hints in the reader's language. Locations end in `#hmc-find=<label>`.
+`tests/test_search_index.py` compares the index with the pages.
+
+## Model requests
+
+Apps call `/_hmc/ai/run` with their app key. The gateway applies the app or household
+purpose setting, the local-only rule and the provider spending cap. A job that asks
+for `rung: next` starts above its highest used rung and skips models it already tried.
+An invalid answer returns 422. Calls are recorded in `ai_call` and rolled up into
+`ai_month`. The recorded failure, cache usage and provider pricing inform spend
+reports and Attention.
+
+`ailane` gives each local engine address its own queue. It groups chats on the
+loaded model and lets waiting models take a turn. A full wait returns 503 `busy` with
+`Retry-After`, and a timely retry keeps its queue position. Busy responses do not
+count as attempts. The call record keeps queue time apart from processing time.
+`/_hmc/ai/embed` uses the configured embedding model without the chat ladder.
+
+## Routing and receipts
+
+`pages.panel_path` links the Routing board to rule and upload pages. Run the board
+checks in `tests/browser` when changing those pages. Keep `board.js` and `board.css`
+byte-identical to HMKit.
+
+A `classify` response of 409 `no_vectors` queues a retry in `route_wait`. Measuring a
+rule omits apps whose embedding models disagree with its basis, and fails if there
+are no compatible comparison apps. `Copy existing` uses the live rule's measured
+basis. It skips existing live copies and items marked Wrong. `Copy again` fetches
+the source once more and associates delivery with the original parent receipt.
+
+A source app publishes kind and target pairs through `kinds`. HMC reconciles these
+into kind rules and reports their Trying, Live or Stopped state to the source.
+Trying records the prospective copy, while Live delivers eligible items. Kind rules
+use the declared kind without a measurement.
+
+The Routing activity page shows receipts. Members can read their own, and
+administrators can filter across people and rules. Each app can also report names
+it found through `people`. HMC keeps the last valid list and asks the administrator
+to bind, add, ignore or rename each proposal as appropriate. These proposals are
+separate from the access levels the app receives in app state.
