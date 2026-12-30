@@ -32,8 +32,8 @@ Grafana and Ollama. You can grant access to each app separately.
 - Check **Attention** for problems and follow the links to the affected services.
 - Schedule local backups. For an [off-site copy](docs/admin.md#keep-a-second-copy-outside-the-house),
   connect an external destination and select the backups to copy.
-- Schedule minor and patch updates for HMC and participating apps. HMC rolls back failed updates.
-  Some third-party apps [follow different release policies](docs/operations.md).
+- Schedule minor and patch updates for HMC and participating apps. See the
+  [update and rollback policies](docs/operations.md#updates) for recovery and third-party exceptions.
 - Enable remote access through a Cloudflare Tunnel without opening router ports.
 - Choose local or hosted AI models for specific tasks and set monthly spending limits.
 
