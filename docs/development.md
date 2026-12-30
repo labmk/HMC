@@ -78,6 +78,8 @@ a single index after both images are ready. Each image keeps its own release lab
 published tag is accepted only when both images come from the same commit. Run **Clean Debian
 install** from the Actions page with the published tag to install and open HMC, HMTree and HMTrip
 in a fresh Debian virtual machine on each architecture.
+On setup failure, the check reports health directly and through Traefik alongside the service
+status and bounded journals from the guest.
 
 ## Release
 

@@ -99,6 +99,16 @@ if ! sudo python3 install/hmc-setup --answers answers.json >setup.log 2>setup.er
   sudo systemctl show hmc-traefik hmc-agent -p Id -p ActiveState -p SubState -p Result -p ExecMainStatus
   sudo journalctl -u hmc-traefik -u hmc-agent --no-pager -n 25 \
     | sed -E '/passphrase|password|token|key backup|setup code|recovery code/Id; s#//[^/[:space:]@]+@#//[redacted]@#g'
+  hmc_uid=$(id -u hmc)
+  sudo -H -u hmc env "XDG_RUNTIME_DIR=/run/user/$hmc_uid" systemctl --user show hmc.service \
+    -p ActiveState -p SubState -p Result -p NRestarts -p ExecMainStatus || true
+  sudo journalctl --since boot "_UID=$hmc_uid" _SYSTEMD_USER_UNIT=hmc.service --no-pager -n 40 \
+    | sed -E '/passphrase|password|token|key backup|setup code|recovery code|secret/Id; s#//[^/[:space:]@]+@#//[redacted]@#g'
+  for address in http://127.0.0.1:8144 https://hmc.install-check.test; do
+    status=$(curl -ksS --max-time 5 --resolve hmc.install-check.test:443:127.0.0.1 \
+      -o /dev/null -w '%{http_code}' "$address/_hmc/healthz" || true)
+    printf 'Health at %s: HTTP %s\n' "$address" "$status"
+  done
   exit 1
 fi
 printf 'Installed HMC from %s without registry credentials\n' "$image"

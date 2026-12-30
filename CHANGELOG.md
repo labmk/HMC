@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Diagnose Debian install checks (5.02.4)
+
+- Include the rootless HMC service and local health probes when setup fails in a clean Debian guest.
+
 ## Documentation (5.02.3)
 
 - Compare household apps and check backup destinations and update policies before installation.
