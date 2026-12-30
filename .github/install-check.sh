@@ -124,9 +124,18 @@ for app in hmtree hmtrip; do
   app_image=$(app_podman ps --format '{{.Image}}' | grep -m 1 -E "^ghcr\.io/labmk/$app:v")
   test "$(app_podman image inspect --format '{{.Architecture}}' "$app_image")" = "$arch"
   printf '%s runs from %s on %s\n' "$app" "$app_image" "$arch"
-  status=$("${http[@]}" -L -b cookies -o app.html -w '%{http_code}' "$url/$app/")
-  printf 'Mounted %s page returned HTTP %s\n' "$app" "$status"
-  test "$status" = 200
-  grep -iq "$app" app.html
+  # Enrolment writes the route. Give Traefik's file watcher time to load it.
+  for attempt in $(seq 1 24); do
+    status=$("${http[@]}" -L -b cookies -o app.html -w '%{http_code}' "$url/$app/" || true)
+    if [[ "$status" == 200 ]] && grep -iq "$app" app.html; then
+      printf 'Mounted %s page returned HTTP %s\n' "$app" "$status"
+      break
+    fi
+    if [[ "$attempt" == 24 ]]; then
+      printf 'Mounted %s page never became ready (last HTTP %s)\n' "$app" "$status"
+      exit 1
+    fi
+    sleep 3
+  done
 done
 GUEST
