@@ -1,4 +1,4 @@
-# Settings and words
+# Settings and terminology
 
 ## Where things are
 

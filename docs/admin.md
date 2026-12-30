@@ -59,7 +59,9 @@ Open **Apps**, the app, then **Status and update**. The memory limit and the log
 2. Set the time window.
 3. Switch off the apps you want to update yourself.
 
-Only small updates install themselves. A failed update is taken back.
+HMC installs minor and patch releases during the update window and rolls back failed updates.
+Review major releases manually. Some third-party catalogue entries follow the latest release,
+including major versions. See the [update policy](operations.md).
 
 ### Remove an app
 
