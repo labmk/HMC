@@ -67,8 +67,8 @@ The last page is a summary with the address to open.
 2. If the browser warns about the certificate, continue. This happens with `local` only.
 3. Enter your name and passphrase.
 
-You see the home page. The dot at the top right is HMC's one light. A number beside it means that
-something waits for you; tap it to read what.
+On the home page, check the status indicator at the top right. If it shows a number,
+tap it to see which problems need your attention.
 
 ## 5. Install the first app
 

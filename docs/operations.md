@@ -91,14 +91,14 @@ The household picks a grade in System, Space, Solution size:
 ## Backup and restore
 
 - HMC backs up every app on its schedule: the app's snapshot first (`admin.backup`), then the app's
-  directory; HMC's own database and key in the same way. A second copy goes off the host.
+  directory; HMC's own database and key in the same way. Off-site copies require a configured destination and a selection of backups.
 - Restore puts an app's directory back before its first start; a copy another host made can be
   opened and an app installed with its data on a new host.
 - The recovery code and restore page work before any administrator exists.
 
 ## Monitoring
 
-- Attention is the one light. Health probes, metrics and dashboards per app, host and container
+- **Attention** lists problems that need review. Health probes, metrics and dashboards per app, host and container
   exporters, alarms to a Telegram chat.
 - Agent drift or an unreachable agent is reported only when two checks in a row agree: a
   self-update starts the new HMC before it installs the agent's files.

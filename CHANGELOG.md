@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Documentation (5.02.3)
+
+- Compare household apps and check backup destinations and update policies before installation.
+
 ## Boot clean ARM verification guests (5.02.2)
 
 - The VM install check boots from disk without requiring a network option ROM.
