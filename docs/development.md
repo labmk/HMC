@@ -80,6 +80,7 @@ install** from the Actions page with the published tag to install and open HMC, 
 in a fresh Debian virtual machine on each architecture.
 Without hardware acceleration, the ARM guest emulates a Cortex-A72. On setup failure, the check
 reports health directly and through Traefik, plus the service status and bounded container logs.
+App Store checks allow more time in the emulated ARM guest and report deployment progress.
 
 ## Release
 

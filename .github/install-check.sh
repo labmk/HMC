@@ -37,12 +37,15 @@ CLOUD
 printf 'instance-id: hmc-install-check\nlocal-hostname: hmc-install-check\n' > meta-data
 cloud-localds seed.iso user-data meta-data
 qemu-img create -q -f qcow2 -F qcow2 -b "$work/$image_name" disk.qcow2 40G
+app_install_wait=480
 if sudo test -c /dev/kvm; then
   acceleration=(-accel kvm -cpu host)
 elif [[ "$arch" == arm64 ]]; then
   # Match the ARMv8 baseline of a physical host. The TCG "max" CPU advertises
   # vector extensions that the host runner then has to emulate in software.
   acceleration=(-accel tcg,thread=multi -cpu cortex-a72)
+  # Pulling, unpacking and starting each app also runs inside the emulated guest.
+  app_install_wait=1080
 else
   acceleration=(-accel tcg,thread=multi -cpu max)
 fi
@@ -61,10 +64,11 @@ for attempt in $(seq 1 80); do
   sleep 3
 done
 "${ssh_vm[@]}" 'cloud-init status --wait >/dev/null; . /etc/os-release; printf "%s\n" "$PRETTY_NAME"'
-"${ssh_vm[@]}" bash -se -- "$arch" "$image" <<'GUEST'
+"${ssh_vm[@]}" bash -se -- "$arch" "$image" "$app_install_wait" <<'GUEST'
 set -eu
 arch=$1
 image=$2
+app_install_wait=$3
 test "$(dpkg --print-architecture)" = "$arch"
 printf 'Debian package architecture: %s (%s)\n' "$arch" "$(uname -m)"
 printf 'Installing the guest dependencies\n'
@@ -133,19 +137,61 @@ app_uid=$(id -u hmapps)
 app_podman() {
   (cd /; sudo -H -u hmapps env "XDG_RUNTIME_DIR=/run/user/$app_uid" podman "$@")
 }
+app_operation() {
+  sudo python3 - "$1" <<'PY_STATUS'
+import sqlite3
+import sys
+
+with sqlite3.connect("file:/srv/hm/data/hmc/hmc.sqlite?mode=ro", uri=True) as db:
+    row = db.execute(
+        "SELECT kind, state, detail FROM ops WHERE app=? ORDER BY id DESC LIMIT 1",
+        (sys.argv[1],),
+    ).fetchone()
+print(": ".join(row) if row else "no deployment operation")
+PY_STATUS
+}
+app_diagnostics() {
+  app_operation "$1" | redact_diagnostics || true
+  timeout 10 sudo -H -u hmapps env "XDG_RUNTIME_DIR=/run/user/$app_uid" \
+    podman ps -a --format '{{.Names}} {{.Status}}' || true
+  sudo journalctl -u hmc-agent --no-pager -n 25 | redact_diagnostics || true
+}
+redact_diagnostics() {
+  sed -E '/passphrase|password|token|key backup|setup code|recovery code|secret/Id; s#//[^/[:space:]@]+@#//[redacted]@#g'
+}
 for app in hmtree hmtrip; do
   "${http[@]}" --fail -b cookies "$url/_hmc/registry/catalogue/$app" >app-store.html
   grep -q "/_hmc/registry/catalogue/$app/install" app-store.html
-  install_code=$("${http[@]}" -b cookies -H "Origin: $url" -d "name=$app"       -o /dev/null -w '%{http_code}' "$url/_hmc/registry/catalogue/$app/install")
-  test "$install_code" = 303
-  for attempt in $(seq 1 90); do
+  install_response=$("${http[@]}" -b cookies -H "Origin: $url" -d "name=$app" \
+    -o /dev/null -w '%{http_code} %{redirect_url}' "$url/_hmc/registry/catalogue/$app/install")
+  if [[ "$install_response" != "303 $url/_hmc/registry?m=installing" ]]; then
+    printf 'The App Store did not accept the install of %s (HTTP %s)\n' "$app" "${install_response%% *}"
+    app_diagnostics "$app"
+    exit 1
+  fi
+  printf 'The App Store started installing %s\n' "$app"
+  deadline=$((SECONDS + app_install_wait))
+  next_report=$((SECONDS + 60))
+  while true; do
     audit=$(sudo python3 -c 'import sqlite3,sys; c=sqlite3.connect("file:/srv/hm/data/hmc/hmc.sqlite?mode=ro", uri=True); row=c.execute("SELECT detail FROM audit WHERE action=? AND target=? ORDER BY id DESC LIMIT 1", ("setup-app", sys.argv[1])).fetchone(); print(row[0] if row else "")' "$app")
     if [[ -n "$audit" ]]; then
-      printf '%s App Store result: %s\n' "$app" "$audit"
-      [[ "$audit" == *"deployed and enrolled"* && "$audit" != *"router failed"* && "$audit" != *"; access: "* ]] || exit 1
+      printf '%s App Store result: %s\n' "$app" "$audit" | redact_diagnostics
+      if [[ "$audit" != *"deployed and enrolled"* || "$audit" == *"router failed"* || "$audit" == *"; access: "* ]]; then
+        app_diagnostics "$app"
+        exit 1
+      fi
       break
     fi
-    if [[ "$attempt" == 90 ]]; then printf 'No App Store result for %s\n' "$app"; exit 1; fi
+    if (( SECONDS >= deadline )); then
+      printf 'No App Store result for %s after %s seconds\n' "$app" "$app_install_wait"
+      app_diagnostics "$app"
+      exit 1
+    fi
+    if (( SECONDS >= next_report )); then
+      printf '%s: ' "$app"
+      app_operation "$app" | redact_diagnostics
+      next_report=$((SECONDS + 60))
+    fi
     sleep 5
   done
 
