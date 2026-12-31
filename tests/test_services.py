@@ -176,6 +176,42 @@ def test_enroll_creates_a_schedule_when_none_covers_the_directory(house):
         con.close()
 
 
+def test_fresh_backup_sets_up_a_filesystem_volume_and_local_repository(house, monkeypatch):
+    house.volumes.clear()
+    house.repositories.clear()
+    house.backups.clear()
+
+    def zerobyte(con, svc, method, path, body=None, timeout=None):
+        if (method, path) == ("POST", "api/v1/volumes"):
+            if "sourceKind" not in body:
+                raise services.Step('zerobyte POST api/v1/volumes: HTTP 400 [{"discriminator": "sourceKind"}]')
+            assert body == {"name": "hmc-data", "sourceKind": "filesystem", "agentId": "local",
+                            "trustedRootId": "local-filesystem", "relativePath": "host_root/data"}
+            vol = {**body, "id": 2, "config": None}
+            house.volumes.append(vol)
+            return vol
+        if (method, path) == ("POST", "api/v1/repositories"):
+            assert body == {"name": "hmc-local", "config": {"backend": "local", "path": "/host_data/backups"}}
+            repo = {"name": body["name"], "id": "local-repo"}
+            house.repositories.append(repo)
+            return {"repository": repo}
+        if (method, path) == ("POST", "api/v1/backups"):
+            index = len(house.backups) + 1
+            backup = dict(body, id=index, shortId=f"NEW{index:05}")
+            house.backups.append(backup)
+            return backup
+        return house(con, svc, method, path, body)
+
+    monkeypatch.setattr(services, "_zb", zerobyte)
+    with db.connect() as con:
+        services.enroll_backup(con, "hmtree", "operator")
+        services.enroll_backup(con, "hmtree", "operator")
+    assert len(house.repositories) == len(house.volumes) == 1
+    assert {b["name"]: b["includePaths"] for b in house.backups} == {
+        "hmc": ["/hmc/backups", "/hmc/keys"], "hmtree": ["/hmtree"]}
+    assert len(house.backups) == 2
+
+
 def test_an_off_host_target_is_not_a_second_home_repository(house, monkeypatch):
     """MEGA connected makes zerobyte list two repositories; the schedule goes to the on-host one."""
     from app import offsite

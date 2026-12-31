@@ -87,7 +87,8 @@ after the app's next update. System folders are never offered.
 2. Open the app's page, **Backup**, and tap **Back up with zerobyte**.
 3. Change the time under **Change schedule**, if you want.
 
-**Last copy** and **Next copy** show whether it works. **Back up now** makes one at once.
+On a fresh install, the first enrollment creates a local repository and adds a schedule for
+HMC’s own snapshots and keys. **Last copy** and **Next copy** show whether backups work. **Back up now** makes one at once.
 
 ### Keep a second copy outside the house
 

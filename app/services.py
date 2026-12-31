@@ -149,27 +149,53 @@ def _under(path: str, base: str) -> bool:
     return path == base or path.startswith(base + "/") or base == ""
 
 
+def _volume_path(volume: dict) -> str:
+    cfg = volume.get("config") or {}
+    if cfg.get("backend") == "directory":
+        return cfg.get("path") or ""
+    if (volume.get("sourceKind"), volume.get("agentId"), volume.get("trustedRootId")) == (
+            "filesystem", "local", "local-filesystem"):
+        return "/" + volume["relativePath"].lstrip("/")
+    return ""
+
+
+def _create_backup_volume(con, svc: str, path: str) -> dict:
+    try:
+        return _zb(con, svc, "POST", "api/v1/volumes", {
+            "name": "hmc-data", "config": {"backend": "directory", "path": path, "readOnly": True}})
+    except Step as e:
+        # New Zerobyte versions use a trusted filesystem source for bind-mounted directories.
+        if 'HTTP 400' not in str(e) or '"discriminator": "sourceKind"' not in str(e):
+            raise
+    return _zb(con, svc, "POST", "api/v1/volumes", {
+        "name": "hmc-data", "sourceKind": "filesystem", "agentId": "local",
+        "trustedRootId": "local-filesystem", "relativePath": path.lstrip("/")})
+
+
 def plan_backup(con, app: str, svc: str) -> dict:
     """What enrolling `app` would do: the volume, the relative path, and the schedule to adopt
     (None: one is created). Read only."""
     cpath = container_path(con, svc, host_dir(app))
     if not cpath:
         raise Step(f"zerobyte mounts no host path containing {host_dir(app)}")
-    vols = [v for v in _zb(con, svc, "GET", "api/v1/volumes")
-            if (v.get("config") or {}).get("backend") == "directory"
-            and _under(cpath, (v["config"].get("path") or "").rstrip("/") or "/")]
-    vols.sort(key=lambda v: len(v["config"]["path"]), reverse=True)
-    rel_in = lambda v: "/" + cpath[len(v["config"]["path"].rstrip("/")):].lstrip("/")
+    vols = [(v, _volume_path(v)) for v in _zb(con, svc, "GET", "api/v1/volumes")]
+    vols = [(v, path) for v, path in vols if path and _under(cpath, path)]
+    vols.sort(key=lambda item: len(item[1]), reverse=True)
+
+    def rel_in(path: str) -> str:
+        return "/" + cpath[len(path.rstrip("/")):].lstrip("/")
+
     backups = _zb(con, svc, "GET", "api/v1/backups")
     # the longest volume first, then any other one containing the directory: Resilio's hand
     # schedule copies /data/resilio on the root volume, and looking at `data` alone made a
     # second schedule beside it (plan §7 part 6)
-    for v in vols:
+    for v, path in vols:
+        rel = rel_in(path)
         for b in backups:
-            if b.get("volumeId") == v["id"] and any(_under(p, rel_in(v)) for p in b.get("includePaths") or []):
-                return {"cpath": cpath, "volume": v, "rel": rel_in(v), "adopt": b}
-    vol = vols[0] if vols else None
-    return {"cpath": cpath, "volume": vol, "rel": rel_in(vol) if vol else None, "adopt": None}
+            if b.get("volumeId") == v["id"] and any(_under(p, rel) for p in b.get("includePaths") or []):
+                return {"cpath": cpath, "volume": v, "rel": rel, "adopt": b}
+    vol, path = vols[0] if vols else (None, "")
+    return {"cpath": cpath, "volume": vol, "rel": rel_in(path) if path else None, "adopt": None}
 
 
 def default_cron(app: str) -> str:
@@ -205,6 +231,37 @@ def home_repos(con, svc) -> list[dict]:
             if r.get("id") not in off and r.get("shortId") not in off]
 
 
+def _backup_repository(con, svc: str) -> dict:
+    repos = home_repos(con, svc)
+    if len(repos) == 1:
+        return repos[0]
+    if repos:
+        raise Step(f"zerobyte has {len(repos)} on-host repositories; HMC enrolls into exactly one")
+    path = container_path(con, svc, f"{HOST_ROOT}/data/backups")
+    if path != "/host_data/backups":
+        raise Step("Set up an on-host backup repository in zerobyte first")
+    result = _zb(con, svc, "POST", "api/v1/repositories", {
+        "name": "hmc-local", "config": {"backend": "local", "path": path}}, timeout=60)
+    return result.get("repository", result)
+
+
+def _ensure_hmc_backup(con, svc: str, repo: dict, volume: dict) -> None:
+    """The default repository protects HMC's own snapshots before backing up apps."""
+    if repo.get("name") != "hmc-local":
+        return
+    base = _volume_path(volume)
+    hmc_path = container_path(con, svc, host_dir("hmc"))
+    if not base or not hmc_path or not _under(hmc_path, base):
+        return
+    if any(b.get("name") == "hmc" for b in _zb(con, svc, "GET", "api/v1/backups")):
+        return
+    rel = hmc_path[len(base.rstrip("/")):]
+    _zb(con, svc, "POST", "api/v1/backups", {
+        "name": "hmc", "volumeId": volume["id"], "repositoryId": repo["id"], "enabled": True,
+        "cronExpression": default_cron("hmc"), "retentionPolicy": RETENTION,
+        "includePaths": [rel + "/backups", rel + "/keys"]})
+
+
 def enroll_backup(con, app: str, who: str) -> str:
     """Adopt or create the app's zerobyte schedule with HMC's pre-backup webhook."""
     m, svc, why = mode(con, "backup")
@@ -216,8 +273,7 @@ def enroll_backup(con, app: str, who: str) -> str:
     vol, rel = p["volume"], p["rel"]
     if not vol:
         parent = container_path(con, svc, f"{HOST_ROOT}/data")
-        vol = _zb(con, svc, "POST", "api/v1/volumes", {
-            "name": "hmc-data", "config": {"backend": "directory", "path": parent, "readOnly": True}})
+        vol = _create_backup_volume(con, svc, parent)
         rel = "/" + p["cpath"][len(parent.rstrip("/")):].lstrip("/")
     # the webhook only for an app with a snapshot to take: without one it is only a way to
     # fail, and Vaultwarden's copy would stop whenever HMC is down (plan §7 part 6)
@@ -229,11 +285,10 @@ def enroll_backup(con, app: str, who: str) -> str:
         _zb_patch(con, svc, b["shortId"], {"includePaths": [rel], "backupWebhooks": hooks, "enabled": True}, b)
         sid, detail = b["shortId"], f"adopted schedule {b['name']} ({b['shortId']}), {rel} on {vol['name']}"
     else:
-        repos = home_repos(con, svc)
-        if len(repos) != 1:
-            raise Step(f"zerobyte has {len(repos)} on-host repositories; HMC enrolls into exactly one")
+        repo = _backup_repository(con, svc)
+        _ensure_hmc_backup(con, svc, repo, vol)
         b = _zb(con, svc, "POST", "api/v1/backups", {
-            "name": app, "volumeId": vol["id"], "repositoryId": repos[0]["id"], "enabled": True,
+            "name": app, "volumeId": vol["id"], "repositoryId": repo["id"], "enabled": True,
             "cronExpression": default_cron(app), "retentionPolicy": RETENTION,
             "includePaths": [rel], "backupWebhooks": hooks})
         sid, detail = b["shortId"], f"created schedule {app} ({b['shortId']}), {rel} on {vol['name']}"

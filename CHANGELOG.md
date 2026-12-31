@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## First backup (5.03.1)
+
+- Create local backup storage and protect HMC’s own snapshots when enrolling the first app. Use a filesystem volume with current Zerobyte.
+
 ## Install on Apple silicon (5.03.0)
 
 - Add a Debian VM configuration and a runbook for LAN access, boot startup, recovery and Mac-hosted Ollama.
