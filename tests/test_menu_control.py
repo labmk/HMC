@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app import ops
 from test_apps_control import full, manifest, ops_rows, prom, stoppable  # noqa: F401  (fixtures)
-from test_menu import API, member, nodes, reads
+from test_menu import API, app_sections, member, nodes, reads
 from test_person_api import H, _bearer
 from test_secrets_ui import host, wait_idle  # noqa: F401  (host is a fixture)
 
@@ -22,13 +22,13 @@ MUTATING = {"stop", "restart", "apply", "pull", "secret.set", "remove", "wipe", 
 
 
 def status_group(c, tok):
-    body = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
+    body = app_sections("hmdemo")
     assert hmcontract.menu_children_errors(body, BASE) == []
     return next(n for n in body["children"] if n["id"] == f"{BASE}/status")
 
 
 def group(c, tok, section):
-    body = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
+    body = app_sections("hmdemo")
     return next(n for n in body["children"] if n["id"] == f"{BASE}/{section}")
 
 
@@ -74,7 +74,7 @@ def test_cancel_is_zero_operations(stoppable, prom):
     c = stoppable.client
     tok = _bearer(c)
     rows, n = len(ops_rows()), len(stoppable.reqs)
-    body = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
+    body = app_sections("hmdemo")
     for node in nodes(body["children"]):
         for path in reads(node):
             assert c.get(API + path.replace("{app}", "hmdemo"), headers=H(tok)).status_code == 200, path
@@ -220,4 +220,4 @@ def test_limits_read_edit_apply_and_refusal_writes_nothing(stoppable):
     assert r.status_code == 202
     wait_idle()
     # GET menu (and so any search index) carries no value of these reads
-    assert "750m" not in json.dumps(c.get(API + "menu/apps/hmdemo", headers=H(tok)).json())
+    assert "750m" not in json.dumps(app_sections("hmdemo"))

@@ -7,6 +7,7 @@ import urllib.parse
 import pytest
 
 from app import web  # noqa: F401  (first: the import order the module cycle needs)
+from test_menu import settings_menu
 from app import aigate, db, settings, troubleshoot as ts
 from tests.test_services import _app, house  # noqa: F401  (fixtures)
 
@@ -185,7 +186,7 @@ def test_the_system_nodes_read_write_run_and_act(logs, admin, monkeypatch):
     assert admin.post(f"/_hmc/api/system/troubleshoot/reports/{fp}/dismiss", json={}).json() == {"done": "dismissed"}
     got = admin.get("/_hmc/api/system/troubleshoot").json()
     assert got["mode"] == "report" and got["last_run"] != "never" and got["spent"].endswith("EUR")
-    tree = json.dumps(admin.get("/_hmc/api/menu").json())
+    tree = json.dumps(settings_menu())
     assert "system/exceptions" in tree and "system/exceptions-schedule" in tree
 
 

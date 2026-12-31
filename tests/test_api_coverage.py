@@ -32,7 +32,7 @@ def _routes():
 
 COVERED = {
     # Home, account, sign-in
-    "GET ": ["GET menu", "GET apps", "GET badges"],
+    "GET ": ["GET apps", "GET badges"],
     "GET info": ["GET apps", "GET system/hmc"],
     "GET login": ["POST login"],
     "POST login": ["POST login", "POST login/code"],
@@ -133,11 +133,11 @@ COVERED = {
     # Apps: registry, catalogue, links
     "GET registry": ["GET registry", "GET ops/apps"],
     "GET registry/{app_}": ["GET registry/{app_}", "GET ops/apps/{app_}"],
-    "GET registry/{app_}/{part}": ["GET registry/{app_}", "GET ops/apps/{app_}", "GET menu/apps/{app_}"],
+    "GET registry/{app_}/{part}": ["GET registry/{app_}", "GET ops/apps/{app_}"],
     "POST registry/{app_}/name": ["PATCH registry/{app_}"],
     "POST registry/{app_}/recheck": ["POST registry/{app_}/recheck"],
-    "GET registry/{app_}/menu/{ident:path}": ["GET menu/apps/{app_}", "GET registry/{app_}/app/{path:path}"],
-    "GET apps/{app_}/menu/{ident:path}": ["GET menu/apps/{app_}", "GET registry/{app_}/app/{path:path}"],
+    "GET registry/{app_}/menu/{ident:path}": ["GET registry/{app_}/app/{path:path}"],
+    "GET apps/{app_}/menu/{ident:path}": ["GET registry/{app_}/app/{path:path}"],
     "POST registry/{app_}/menu/{ident:path}": ["POST registry/{app_}/app/{path:path}",
                                                "PUT registry/{app_}/app/{path:path}",
                                                "PATCH registry/{app_}/app/{path:path}",
@@ -153,8 +153,8 @@ COVERED = {
     "POST apps/{app_}/people/{pid}/{action}": ["POST registry/{app_}/people/{pid}/{action}"],
     "GET registry/{app_}/reset": ["GET registry/{app_}/reset"],
     "POST registry/{app_}/reset": ["POST registry/{app_}/reset"],
-    "GET registry/catalogue": ["GET ops/catalogue", "GET menu/catalogue"],
-    "GET registry/catalogue/{product}": ["GET ops/catalogue/{product}", "GET menu/catalogue/{product}"],
+    "GET registry/catalogue": ["GET ops/catalogue"],
+    "GET registry/catalogue/{product}": ["GET ops/catalogue/{product}"],
     "POST registry/catalogue/{product}/install": ["POST ops/catalogue/{product}/install"],
     "POST registry/catalogue/{product}/forget": ["POST ops/catalogue/{product}/forget"],
     "POST registry/catalogue/{product}/refuse": ["POST ops/catalogue/{product}/refuse"],
@@ -171,7 +171,7 @@ COVERED = {
     "POST registry/links/{link_id}/delete": ["DELETE links/{link_id}"],
     # Apps: operations
     "GET ops/{app_}": ["GET ops/apps/{app_}", "GET ops/apps/{app_}/operations"],
-    "GET ops/{app_}/{part}": ["GET ops/apps/{app_}", "GET menu/apps/{app_}"],
+    "GET ops/{app_}/{part}": ["GET ops/apps/{app_}"],
     "GET ops/{app_}/logs": ["GET ops/apps/{app_}/logs"],
     "GET ops/{app_}/setup": ["GET ops/apps/{app_}/setup/{name}"],
     "GET ops/{app_}/metrics": ["GET ops/apps/{app_}/metrics"],
@@ -218,9 +218,6 @@ COVERED = {
     "POST routing/settings": ["PUT settings/config"],
     # System
     "GET system": ["GET system"],
-    # a menu node's page (HMC#613): the node is the tree's node, which hm-menu/1 serves to a client
-    "GET settings/{leaf:path}": ["GET menu"],
-    "GET system/{leaf:path}": ["GET menu"],
     "POST system/backup": ["POST system/backup"],
     "POST system/certificate": ["GET system/certificate", "POST system/certificate/check",
                                 "POST system/certificate/renew"],
@@ -253,7 +250,9 @@ COVERED = {
 EXEMPT = {
     "GET /": "redirects to the home page",
     "GET /_hmc": "redirects to the home page",
-    "GET search/index": "the web settings search: names with web addresses, already JSON; a native app searches the menu it reads",
+    "GET search/index": "settings search in the browser and the native clients' web views, already JSON",
+    "GET settings/{leaf:path}": "settings pages open in the browser or a native web view",
+    "GET system/{leaf:path}": "system pages open in the browser or a native web view",
     "GET healthz": "liveness probe, no person",
     "POST ai/run": "the AI gateway (contract 2.19, 2.20): an app's own key, no person; it is a JSON route already",
     "POST ai/embed": "embeddings through the gateway (contract 2.21): an app's own key, no person; a JSON route already",

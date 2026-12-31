@@ -11,7 +11,7 @@ import pytest
 
 from app import agent, attention, db, settings, space
 from conftest import ADMIN, login, section
-from test_menu import API, member, nodes, reads
+from test_menu import API, member, nodes, reads, settings_menu
 from test_person_api import H, _bearer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor" / "hmkit" / "tools"))
@@ -358,7 +358,7 @@ def test_the_page_routes_404_for_a_member(admin, stub):
 # ------------------------------------------------------------ menu and API
 def test_menu_nodes_validate_and_the_reads_answer_without_the_agent(admin):
     tok = _bearer(admin)
-    doc = admin.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     found = {n["id"]: n for n in nodes(doc["sections"]) if n["id"].startswith("system/space")}
     assert set(found) == {"system/space", "system/space/state", "system/space/cleanable",

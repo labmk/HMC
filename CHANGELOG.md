@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Administration (5.02.6)
+
+- Retire the native settings and catalogue menu feeds. Settings pages and settings search remain available.
+
 ## Documentation (5.02.5)
 
 - Shorten the architecture overview and document settings, routing, models and push in their guides.

@@ -1,12 +1,8 @@
-"""The administration menu as data, hm-menu/1 (contract 1.21 §4 Menu, HMC#301).
+"""HMC administration descriptors for server-rendered settings and individual menu reads.
 
-Every node names a JSON route under /_hmc/api/ and its form, so a native client folds each
-section natively instead of opening a web form. Built from HMC's own tables only (registry,
-app_ops): no agent call, so the menu answers while the host agent is slow or down. An app's
-subtree is a `load` the client fetches when the app opens; the slow reads (status, secrets,
-logs) are each their own node's `read`, asked only when that node opens.
-
-Node ids are semantic paths and stable across releases: a search result links to them."""
+Nodes describe settings, links, and actions. Slow reads such as app status and logs stay
+separate from descriptors assembled from HMC's own tables. Settings search uses stable node
+paths as destinations."""
 
 from __future__ import annotations
 

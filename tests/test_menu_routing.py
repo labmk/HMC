@@ -9,7 +9,7 @@ import json
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
 from app import db, jobs, menu, routing
 from conftest import ADMIN
-from test_menu import API, member, nodes, reads
+from test_menu import API, member, nodes, reads, settings_menu
 from test_person_api import H, _bearer
 from test_routing import api, issue, readiness  # noqa: F401  (fixtures)
 
@@ -77,7 +77,7 @@ def test_the_nodes_validate_load_lazily_and_members_get_404(api):
     c = api
     _art()
     tok = _bearer(c)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     settings = next(s for s in doc["sections"] if s["id"] == "settings")
     node = _node(settings["children"], "settings/routing")
@@ -105,7 +105,6 @@ def test_the_nodes_validate_load_lazily_and_members_get_404(api):
     for p in paths:
         assert c.get(API + p, headers=H(tok)).status_code == 200, p
         assert c.get(API + p, headers=H(itok)).status_code == 404, p
-    assert [s["id"] for s in c.get(API + "menu", headers=H(itok)).json()["sections"]] == ["account"]
     before = _snapshot()
     writes = ([{"submit": {"method": c_["method"], "path": c_["path"]}} for n in nodes(page["children"])
                for c_ in n.get("commands", [])] + [{"submit": create["submit"]}])
@@ -123,7 +122,7 @@ def test_reading_every_node_writes_nothing(api):
     assert c.post(API + "routing/rulesets", headers=H(tok), json=NEW).status_code == 200
     _measured("art")
     before = _snapshot()
-    for p in ("menu", "menu/routing", "menu/routing/rules/art", "routing/rulesets", "routing/rulesets/art",
+    for p in ("menu/routing", "menu/routing/rules/art", "routing/rulesets", "routing/rulesets/art",
               "routing/rulesets/art/preview"):
         assert c.get(API + p, headers=H(tok)).status_code == 200, p
     assert _snapshot() == before

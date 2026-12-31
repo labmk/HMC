@@ -8425,40 +8425,7 @@ def _app_config_write(con, user, row, items: list[dict], body):
     return _app_config(con, row, items)
 
 
-# --- The administration menu as data (contract 1.21 §4 Menu, HMC#301; app/menu.py) --------
-
-@app.get("/_hmc/api/menu")
-def api_menu(request: Request):
-    con = _con()
-    try:
-        user, early = _routing_user(request, con)
-        return early or menu.menu(con, user)
-    finally:
-        con.close()
-
-
-@app.get("/_hmc/api/menu/apps/{app_}")
-def api_menu_app(app_: str, request: Request):
-    con = _con()
-    try:
-        user, early = _routing_user(request, con, admin=True)
-        if early:
-            return early
-        if app_ == "hmc":
-            return {"children": menu.sections("apps/hmc", menu.hmc_nodes(user["handle"]), "HMC")}
-        nodes = menu.app_nodes(con, app_, user["handle"]) if registry.APP_NAME.match(app_) else None
-        if nodes is None:
-            return _not_found()
-        # contract 1.71 (HMC#557): the app's own nodes, after HMC's; read afresh, nothing on failure
-        row = registry.get(con, app_)
-        if appmenu.declared(row):
-            nodes += appmenu.nodes(row, _issue(registry.GOVERNOR))
-        hm = bool(row) and row["state"] != "adapter"
-        return {"children": menu.sections(("apps/hm/" if hm else "apps/catalogue/") + app_, nodes,
-                                          (row["name"] if row else "") or app_)}
-    finally:
-        con.close()
-
+# --- App-owned administration menus (appmenu.py) ------------------------------
 
 async def _menu_send(con, row, actor: str, w: dict, method: str, path: str, values: dict, form, query: str = ""):
     """A write the app's menu names, as the proxy and the web page both send it: the confirm word
@@ -8562,29 +8529,6 @@ def api_menu_app_settings(app_: str, request: Request):
             nodes = menu.setup_nodes(con, app_, user["handle"]) if registry.APP_NAME.match(app_) else None
         except setup.Failed as e:
             return JSONResponse({"error": str(e)}, status_code=502)
-        return _not_found() if nodes is None else {"children": nodes}
-    finally:
-        con.close()
-
-
-@app.get("/_hmc/api/menu/catalogue")
-def api_menu_store(request: Request):
-    con = _con()
-    try:
-        user, early = _routing_user(request, con, admin=True)
-        return early or {"children": menu.store(con)}
-    finally:
-        con.close()
-
-
-@app.get("/_hmc/api/menu/catalogue/{product}")
-def api_menu_product(product: str, request: Request):
-    con = _con()
-    try:
-        user, early = _routing_user(request, con, admin=True)
-        if early:
-            return early
-        nodes = menu.product_nodes(con, product, user["handle"])
         return _not_found() if nodes is None else {"children": nodes}
     finally:
         con.close()

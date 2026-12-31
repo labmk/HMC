@@ -10,7 +10,7 @@ import pytest
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
 from app import accounts, attention, config, db, menu, persons, routing
 from conftest import ADMIN
-from test_menu import API
+from test_menu import API, app_sections
 from test_person_api import H, _bearer
 
 import hmcontract
@@ -207,7 +207,7 @@ def test_the_menu_has_a_persons_link_with_the_waiting_count(admin, monkeypatch):
     persons.read(con, issue, routing.registry.get(con, 'source'))
     con.close()
     tok = _bearer(admin)
-    body = admin.get(API + 'menu/apps/source', headers=H(tok)).json()
+    body = app_sections("source")
     assert hmcontract.menu_children_errors(body, 'apps/hm/source') == []
     link = next(n for s in body['children'] for n in ([s] + s.get('children', [])) if n['kind'] == 'link')
     assert (link['id'], link['title'], link['href'], link['sub']) == \

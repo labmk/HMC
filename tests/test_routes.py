@@ -3,6 +3,11 @@ the allowlist refuses a stranger. Walks the router, not a sample."""
 from app import web
 
 
+def test_retired_native_settings_menu_routes_return_not_found(admin):
+    for path in ("", "/apps/hmc", "/catalogue", "/catalogue/hmtree"):
+        assert admin.get(f"/_hmc/api/menu{path}", follow_redirects=False).status_code == 404
+
+
 def test_every_route_outside_the_allowlist_refuses_a_stranger(client):
     from conftest import setup_admin
     setup_admin(client)

@@ -4,6 +4,7 @@ the operations the pages use (Update, the Deployment save, the edge fold, the ca
 import json
 
 from app import agent, catalogue, db, declare, edge, ops, settings, web
+from test_menu import settings_menu
 from test_person_api import H, _bearer
 from conftest import section
 
@@ -187,7 +188,7 @@ def test_system_page_plans_then_applies_a_pasted_document(admin):
 
 def test_menu_form_sends_lines_and_apply_asks_the_word(admin):
     tok = _bearer(admin)
-    menu = admin.get("/_hmc/api/menu", headers=H(tok)).json()
+    menu = settings_menu()
     system = next(s for s in menu["sections"] if s["id"] == "system")
     decl = next(c for c in system["children"] if c["id"] == "system/declarations")
     assert [c["id"].rsplit("/", 1)[1] for c in decl["children"]] == ["export", "plan", "apply"]

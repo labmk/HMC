@@ -13,6 +13,7 @@ import pytest
 
 from app import appmenu, catalogue, db, registry, web
 from conftest import ADMIN, enroll_app
+from test_menu import app_sections
 
 ROOT = Path(__file__).resolve().parent.parent
 MOCK = ROOT / "vendor/hmkit/tools/mock-hmc"
@@ -55,12 +56,6 @@ def enrolled(admin, demo, monkeypatch):
     return admin
 
 
-def _nodes(c):
-    r = c.get("/_hmc/api/menu/apps/demo")
-    assert r.status_code == 200
-    return r.json()
-
-
 def _walk(ns):
     for n in ns:
         yield n
@@ -68,7 +63,7 @@ def _walk(ns):
 
 
 def test_app_nodes_follow_hmcs_prefixed_and_proxied(enrolled):
-    body = _nodes(enrolled)
+    body = app_sections("demo")
     assert catalogue._reader().menu_children_errors(body, "apps/hm/demo") == []
     ids = [n["id"] for n in _walk(body["children"])]
     own = [i for i in ids if "/menu/" in i]
@@ -81,7 +76,6 @@ def test_app_nodes_follow_hmcs_prefixed_and_proxied(enrolled):
 
 def test_reads_and_writes_reach_the_app_with_the_actor(enrolled):
     c = enrolled
-    _nodes(c)
     assert c.get(P + "chats").json()["items"]
     assert c.post(P + "chats/c1/approve", json={}).status_code == 200
     assert {i["id"]: i["facts"]["state"] for i in c.get(P + "chats").json()["items"]}["c1"] == "approved"
@@ -90,7 +84,6 @@ def test_reads_and_writes_reach_the_app_with_the_actor(enrolled):
 
 def test_only_named_routes_and_only_an_admin(enrolled, client):
     c = enrolled
-    _nodes(c)
     assert c.get("/_hmc/api/registry/demo/app/api/v1/search?q=x").status_code == 404
     assert c.post(P + "status", json={}).status_code == 404       # a read is GET only
     assert c.post(P + "chats/c1/x/approve", json={}).status_code == 404
@@ -100,7 +93,6 @@ def test_only_named_routes_and_only_an_admin(enrolled, client):
 
 def test_confirm_is_checked_before_the_app_sees_it(enrolled):
     c = enrolled
-    _nodes(c)
     r = c.post(P + "reset", json={})
     assert r.status_code == 400 and "reset" in r.json()["error"]
     assert f"{ADMIN} reset" not in c.get(P + "jobs").json()["lines"]
@@ -109,7 +101,6 @@ def test_confirm_is_checked_before_the_app_sees_it(enrolled):
 
 def test_a_file_input_is_streamed_as_multipart_and_checked(enrolled):
     c = enrolled
-    _nodes(c)
     r = c.post(P + "import", files={"archive": ("a.zip", b"PK\x03\x04data", "application/zip")},
                data={"body": '{"note": "first"}'})
     assert r.status_code == 200, r.text
@@ -122,12 +113,12 @@ def test_a_file_input_is_streamed_as_multipart_and_checked(enrolled):
 
 def test_an_app_that_fails_adds_nothing(enrolled, monkeypatch):
     monkeypatch.setattr(appmenu, "call", lambda *a, **k: (0, {"error": "down"}))
-    body = _nodes(enrolled)
+    body = app_sections("demo")
     ids = [n["id"] for n in _walk(body["children"])]
     assert "apps/hm/demo/app/public-name" in ids and not [i for i in ids if "/menu/" in i]
     monkeypatch.setattr(appmenu, "call", lambda *a, **k: (200, {"children": [{"id": "x", "title": {"en": "x"},
                                                                                "kind": "settings", "schema": "a", "config": "b"}]}))
-    assert not [n for n in _walk(_nodes(enrolled)["children"]) if "/menu/" in n["id"]]
+    assert not [n for n in _walk(app_sections("demo")["children"]) if "/menu/" in n["id"]]
 
 
 W = "/_hmc/registry/demo/menu/"
@@ -220,7 +211,7 @@ def test_a_nodes_commands_are_prefixed_and_proxied(enrolled):
     """contract 2.7: a command is an action with no item; HMC prefixes its path and forwards exactly
     its method and path, and nothing the menu does not name."""
     c = enrolled
-    nodes = {n["id"]: n for n in _walk(_nodes(c)["children"])}
+    nodes = {n["id"]: n for n in _walk(app_sections("demo")["children"])}
     want = "registry/{app}/app/api/v1/menu/chats/approve"
     assert nodes["apps/hm/demo/app/menu/status"]["commands"][0]["path"] == want
     assert nodes["apps/hm/demo/app/menu/telegram/chats"]["commands"][0]["path"] == want

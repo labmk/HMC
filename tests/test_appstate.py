@@ -8,6 +8,7 @@ import time
 import pytest
 
 from conftest import ADMIN, login
+from test_menu import app_sections
 
 SETTINGS = [{"key": "units", "layer": "instance", "type": "enum", "choices": ["metric", "imperial"],
              "default": "metric", "label": "Units"},
@@ -61,7 +62,7 @@ CFG = "/_hmc/api/registry/hmtrip/settings/config"
 
 def test_the_configuration_node_names_the_settings_routes(pulled):
     c, _ = pulled
-    app = c.get("/_hmc/api/menu/apps/hmtrip").json()
+    app = app_sections("hmtrip")
     by = {c["id"]: c for g in app["children"] for c in [g, *g.get("children", [])]}
     node = by["apps/hm/hmtrip/app/configuration"]
     assert node["schema"] == "registry/{app}/settings/schema?place=app"

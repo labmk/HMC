@@ -5,9 +5,10 @@ reaches the menu or the audit."""
 import json
 import re
 import sys
+from contextlib import closing
 from pathlib import Path
 
-from app import db, ops, settings
+from app import appmenu, db, menu, ops, registry, settings, web
 from conftest import ADMIN, ADMIN_PW, enroll_app, section
 from test_person_api import H, PW, _bearer
 from test_secrets_ui import NEW, audit_text, host, wait_idle  # noqa: F401  (host is a fixture)
@@ -16,6 +17,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor" / "hmkit" 
 import hmcontract  # noqa: E402
 
 API = "/_hmc/api/"
+
+
+def settings_menu(*, handle=ADMIN, is_admin=True):
+    with closing(db.connect()) as con:
+        return menu.menu(con, {"handle": handle, "is_admin": is_admin})
+
+
+def app_sections(app):
+    if app == "hmc":
+        return {"children": menu.sections("apps/hmc", menu.hmc_nodes(ADMIN), "HMC")}
+    with closing(db.connect()) as con:
+        row = registry.get(con, app)
+        nodes = menu.app_nodes(con, app, ADMIN)
+        if appmenu.declared(row):
+            nodes += appmenu.nodes(row, web._issue(registry.GOVERNOR))
+        kind = "hm" if row and row["state"] != "adapter" else "catalogue"
+        return {"children": menu.sections(f"apps/{kind}/{app}", nodes, (row["name"] if row else "") or app)}
+
+
+def catalogue_menu(product=None):
+    with closing(db.connect()) as con:
+        return {"children": menu.store(con) if product is None else menu.product_nodes(con, product, ADMIN)}
 
 
 def nodes(children):
@@ -37,13 +60,10 @@ def member(c, tok):
 
 
 def test_member_gets_account_only(admin):
-    tok = _bearer(admin)
-    itok = member(admin, tok)
-    doc = admin.get(API + "menu", headers=H(itok)).json()
+    member(admin, _bearer(admin))
+    doc = settings_menu(handle="marta", is_admin=False)
     assert hmcontract.menu_errors(doc) == []
     assert [s["id"] for s in doc["sections"]] == ["account"]
-    assert admin.get(API + "menu/apps/hmdemo", headers=H(itok)).status_code == 404
-    assert admin.get(API + "menu").status_code == 401
 
 
 def test_hm_app_nodes(admin, mock_hmc, monkeypatch):
@@ -51,12 +71,12 @@ def test_hm_app_nodes(admin, mock_hmc, monkeypatch):
     monkeypatch.setattr(ops, "app_row", lambda con, who, app, cached=False: (_ for _ in ()).throw(agent.Unreachable("down")))
     tok = _bearer(admin)
     assert enroll_app("demo", f"{mock_hmc}/demo/")[0]
-    doc = admin.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     assert [s["id"] for s in doc["sections"]] == ["account", "apps", "settings", "system"]
     hm = next(n for n in nodes(doc["sections"]) if n["id"] == "apps/hm")
     assert [c["id"] for c in hm["children"]] == ["apps/hm/demo"] and hm["children"][0]["load"] == "menu/apps/demo"
-    body = admin.get(API + "menu/apps/demo", headers=H(tok)).json()
+    body = app_sections("demo")
     assert hmcontract.menu_children_errors(body, "apps/hm/demo") == []
     # HMC's sections in order, empty ones left out, then the app's own nodes one level up,
     # each run captioned (contract 2.9 `section`, docs/architecture.md)
@@ -91,11 +111,11 @@ def test_catalogue_app_nodes(host):
     c = host.client
     tok = _bearer(c)
     c.cookies.clear()
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     cat = next(n for n in nodes(doc["sections"]) if n["id"] == "apps/catalogue")
     assert [n["id"] for n in cat["children"]] == ["apps/catalogue/hmdemo"]
-    body = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
+    body = app_sections("hmdemo")
     assert hmcontract.menu_children_errors(body, "apps/catalogue/hmdemo") == []
     ids = [n["id"][len("apps/catalogue/hmdemo/"):] for n in body["children"]]
     assert ids == ["status", "deployment/settings", "plugins/secrets", "observability", "redeploy"], ids
@@ -147,7 +167,7 @@ def test_catalogue_app_nodes(host):
     assert c.post(path, headers=H(tok), json={"passphrase": ADMIN_PW, "reason": "short"}).status_code == 400
     r = c.post(path, headers=H(tok), json={"passphrase": ADMIN_PW, "reason": "checking the key"})
     assert r.status_code == 200 and r.json() == {"value": NEW} and r.headers["cache-control"] == "no-store"
-    assert NEW not in audit_text() and NEW not in json.dumps(c.get(API + "menu/apps/hmdemo", headers=H(tok)).json())
+    assert NEW not in audit_text() and NEW not in json.dumps(app_sections("hmdemo"))
 
     # deployment settings: all or nothing
     cfg = c.get(API + "ops/apps/hmdemo/deployment/config", headers=H(tok)).json()["values"]
@@ -214,13 +234,13 @@ def test_hmc_parity(host):
     kube = host.root / "cnfg/apps/kube/hmc.yaml"
     kube.parent.mkdir(parents=True, exist_ok=True)
     kube.write_text(HMC_KUBE)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     apps = next(n for n in doc["sections"] if n["id"] == "apps")
     assert apps["children"][0] == {"id": "apps/hmc", "title": {"en": "HMC"}, "kind": "group", "load": "menu/apps/hmc"}
-    body = c.get(API + "menu/apps/hmc", headers=H(tok)).json()
+    body = app_sections("hmc")
     assert hmcontract.menu_children_errors(body, "apps/hmc") == []
-    cat = c.get(API + "menu/apps/hmdemo", headers=H(tok)).json()
+    cat = app_sections("hmdemo")
     leaf = lambda doc, base: {n["id"][len(base) + 1:] for n in nodes(doc["children"])}
     assert leaf(body, "apps/hmc") == leaf(cat, "apps/catalogue/hmdemo") | {"deployment", "deployment/repository"}
     # HMC#472: what a catalogue app's status offers and HMC's does not is said among its facts
