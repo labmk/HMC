@@ -4,6 +4,8 @@ At the end of this page HMC runs, you are signed in, one app is installed and it
 
 ## 1. Prepare the machine
 
+On an Apple silicon Mac, [prepare a Debian VM](apple-silicon.md) and run the Linux steps inside it.
+
 1. Install one of these on it, a server version without a desktop is enough: openSUSE Leap 16,
    Fedora, Rocky Linux 10, Debian 13 or Ubuntu 26.04.
 2. Give it a fixed address in your router.

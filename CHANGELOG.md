@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Install on Apple silicon (5.03.0)
+
+- Add a Debian VM configuration and a runbook for LAN access, boot startup, recovery and Mac-hosted Ollama.
+
 ## Administration (5.02.6)
 
 - Retire the native settings and catalogue menu feeds. Settings pages and settings search remain available.
