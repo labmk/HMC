@@ -1,16 +1,16 @@
-"""One menu tree (HMC#616): the web Settings and System pages are drawn from the hm-menu/1 tree the
-native clients read, so the two name the same nodes in the same order and groups."""
+"""Settings and System pages render their descriptors in order and in the right groups."""
 import re
+from contextlib import closing
 
 import pytest
 
-from app import menuweb
+from app import db, menu, menuweb
 from conftest import section
 
 
-def _tree(admin, section):
-    menu = admin.get("/_hmc/api/menu").json()
-    return next(s for s in menu["sections"] if s["id"] == section)["children"]
+def _tree(section):
+    with closing(db.connect()) as con:
+        return menu.page_nodes(con, section)
 
 
 def _nodes(page, section):
@@ -19,7 +19,7 @@ def _nodes(page, section):
 
 @pytest.mark.parametrize("name,path", [("settings", "/_hmc/settings"), ("system", "/_hmc/system")])
 def test_every_node_of_the_tree_is_on_a_page_and_back(admin, name, path):
-    ids = [n["id"] for n in _tree(admin, name)]
+    ids = [n["id"] for n in _tree(name)]
     rows = re.findall(rf'<a class="foldsec foldlink" data-node="({name}/[^"]+)"', admin.get(path).text)
     assert ids and len(rows) == len(set(rows)), rows
     # a node drawn inside another's fold is a row on that node's page, so the pages together name each
@@ -34,7 +34,7 @@ def test_every_node_of_the_tree_is_on_a_page_and_back(admin, name, path):
 @pytest.mark.parametrize("section,path", [("settings", "/_hmc/settings"), ("system", "/_hmc/system")])
 def test_the_page_groups_are_the_trees_captions(admin, section, path):
     captions = []
-    for n in _tree(admin, section):
+    for n in _tree(section):
         cap = (n.get("section") or {}).get("en")          # Settings is short enough to have none
         if cap and (not captions or captions[-1] != cap):
             captions.append(cap)
@@ -42,8 +42,8 @@ def test_the_page_groups_are_the_trees_captions(admin, section, path):
     assert re.findall(r'<h2 class="hmc-group">([^<]+)</h2>', page) == captions
 
 
-def test_a_web_only_fold_is_a_link_a_native_client_opens(admin):
-    links = {n["id"]: n["href"] for n in _tree(admin, "system") + _tree(admin, "settings") if n["kind"] == "link"}
+def test_settings_and_system_folds_link_to_their_pages(admin):
+    links = {n["id"]: n["href"] for n in _tree("system") + _tree("settings") if n["kind"] == "link"}
     assert links["system/tokens"] == "/_hmc/system/tokens"
     assert links["settings/alarms"] == "/_hmc/settings/alarms"
     page = admin.get("/_hmc/system").text

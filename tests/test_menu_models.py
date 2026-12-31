@@ -11,7 +11,7 @@ from app import web  # noqa: F401  (first: it imports the modules in the order t
 from app import db, jobs, menu, modelcat, models, settings
 from conftest import ADMIN
 from test_benchmark import Fake
-from test_menu import API, member, nodes, reads
+from test_menu import API, member, nodes, reads, settings_menu
 from test_models import OLLAMA, apps  # noqa: F401  (fixture)
 from test_person_api import H, _bearer
 
@@ -27,7 +27,7 @@ def _node(doc, nid):
 def test_the_nodes_validate_load_lazily_and_carry_no_values(admin, apps):
     c = admin
     tok = _bearer(c)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     ids = [n["id"] for n in _node(doc, "settings/models")["children"]]
     assert ids[-3:] == ["settings/models/catalogue", "settings/models/apps", "settings/models/measurement"]
@@ -52,7 +52,6 @@ def test_the_nodes_validate_load_lazily_and_carry_no_values(admin, apps):
     for p in paths:
         assert c.get(API + p, headers=H(tok)).status_code == 200, p
         assert c.get(API + p, headers=H(itok)).status_code == 404, p
-    assert [s["id"] for s in c.get(API + "menu", headers=H(itok)).json()["sections"]] == ["account"]
     assert c.put(API + f"models/choices/{P}/trip", headers=H(itok), json={"choice": "off", "local_only": False}).status_code == 404
     assert c.post(API + "tasks/benchmark", headers=H(itok), json={}).status_code in (403, 404)
 
@@ -142,7 +141,7 @@ def test_reads_change_nothing(admin, apps):
     with db.connect() as con:
         n = con.execute("SELECT count(*) FROM audit").fetchone()[0]
         own = models.overrides(con)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     body = c.get(API + "menu/models/apps", headers=H(tok)).json()
     for nd in nodes(_node(doc, "settings/models")["children"] + body["children"]):
         for p in reads(nd):

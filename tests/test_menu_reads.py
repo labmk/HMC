@@ -9,7 +9,7 @@ from app import appstate, catalogue, central, db, registry
 from conftest import ADMIN, enroll_app
 from test_keys import sealed, step  # noqa: F401  (fixtures)
 from test_catalogue_install import house  # noqa: F401  (the fixture)
-from test_menu import API, member, nodes
+from test_menu import API, app_sections, member, nodes
 from test_person_api import H, _bearer
 from test_secrets_ui import wait_idle
 
@@ -21,7 +21,7 @@ def test_catalogue_app_has_backup_and_keys(house, sealed, step):
     c = house["client"]
     tok = _bearer(c)
     c.cookies.clear()
-    body = c.get(API + "menu/apps/grafana", headers=H(tok)).json()
+    body = app_sections("grafana")
     assert hmcontract.menu_children_errors(body, "apps/catalogue/grafana") == []
     ids = {n["id"][len("apps/catalogue/grafana/"):] for n in nodes(body["children"])}
     assert {"backup/on", "backup/schedule", "backup/state", "plugins/keys", "plugins/keys/state",
@@ -45,7 +45,7 @@ def test_catalogue_app_has_backup_and_keys(house, sealed, step):
     finally:
         con.close()
     # prometheus declares no key: no node, and the routes answer 404
-    prom = {n["id"] for n in nodes(c.get(API + "menu/apps/prometheus", headers=H(tok)).json()["children"])}
+    prom = {n["id"] for n in nodes(app_sections("prometheus")["children"])}
     assert "apps/catalogue/prometheus/keys" not in prom and "apps/catalogue/prometheus/backup" in prom
     assert c.get(API + "ops/apps/prometheus/keys", headers=H(tok)).status_code == 404
     itok = member(c, tok)
@@ -101,7 +101,7 @@ def test_the_hm_forms_read_what_is_set(admin, mock_hmc, monkeypatch):
     assert admin.get(API + "registry/demo/public-name", headers=H(tok)).json() == {"values": {"label": "Notes"}}
     assert admin.get(API + "registry/demo/monitoring", headers=H(tok)).json() == {"values": {"enrolled": False}}
     assert admin.get(API + "registry/demo/backup", headers=H(tok)).json() == {"values": {"enrolled": False}}
-    body = admin.get(API + "menu/apps/demo", headers=H(tok)).json()
+    body = app_sections("demo")
     for n in nodes(body["children"]):
         if n["kind"] == "form" and "read" in n:
             got = admin.get(API + n["read"].replace("{app}", "demo"), headers=H(tok)).json()["values"]

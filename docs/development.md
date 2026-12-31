@@ -99,6 +99,8 @@ this repository, run `python3 ../hmkit/tools/readme_shot.py docs/fixtures/readme
 
 ## Settings menus and search
 
+The iOS and Android clients open HMC’s web pages for settings and the App Store.
+
 HMC places its own sections under **Run by HMC**. The app supplies its own nodes and
 optional plugins. `apppage.py` and `appmenu.py` keep one canonical URL per node, with
 Back returning to its parent. HMC fetches the node when its page opens. Failed form

@@ -8,6 +8,7 @@ import pytest
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
 from app import access, agent, apitokens, catalogue, config, db, ops, registry
 from conftest import ADMIN, catalogue_pin
+from test_menu import catalogue_menu, settings_menu
 
 ORIGIN = "https://hmc.example.org"
 
@@ -254,9 +255,9 @@ def test_an_hm_app_installs_from_the_catalogue_at_its_newest_tag(house, monkeypa
     assert "Install hmtree</button>" in page and "<select" not in page
     r = c.post("/_hmc/registry/catalogue/hmtree/install", follow_redirects=False)
     assert r.status_code == 303 and started == [(ADMIN, [("hmtree", {}, "hmtree", None)])]
-    store = c.get("/_hmc/api/menu/catalogue").json()["children"]
+    store = catalogue_menu()["children"]
     assert [g["id"] for g in store] == ["apps/store/hm", "apps/store/system", "apps/store/deploy"]
-    nodes = c.get("/_hmc/api/menu/catalogue/hmtree").json()["children"]
+    nodes = catalogue_menu("hmtree")["children"]
     assert nodes[-1]["submit"]["path"] == "ops/catalogue/hmtree/install" and nodes[-1]["form"] == []
     from test_person_api import H, _bearer
     about = c.get("/_hmc/api/" + nodes[0]["read"], headers=H(_bearer(c)))   # 2.03.1: was a 500
@@ -285,7 +286,7 @@ def test_an_installed_hm_app_offers_another_instance(house, monkeypatch):
     r = c.post("/_hmc/registry/catalogue/hmtree/install", data={"name": "HmtreeAnna", "display": "  Anna's  tree "},
                follow_redirects=False)
     assert r.status_code == 303 and started == [[("hmtree", {}, "hmtreeanna", "Anna's tree")]]
-    nodes = c.get("/_hmc/api/menu/catalogue/hmtree").json()["children"]
+    nodes = catalogue_menu("hmtree")["children"]
     assert nodes[-1]["title"]["en"] == "Install another hmtree"
     assert [f["key"] for f in nodes[-1]["form"]] == ["name", "display"]
 
@@ -351,17 +352,17 @@ def test_the_menu_catalogue_lists_products_and_their_install_form(house):
     house["agent"].tags = {"docker.io/vaultwarden/server": ["99.0.0", catalogue_pin("vaultwarden", "ward")]}
     tok = _bearer(c)
     c.headers.update(H(tok))
-    doc = c.get("/_hmc/api/menu").json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     apps = next(s for s in doc["sections"] if s["id"] == "apps")
     store = next(n for n in apps["children"] if n["id"] == "apps/store")
     assert store["load"] == "menu/catalogue"
-    kids = c.get("/_hmc/api/menu/catalogue").json()
+    kids = catalogue_menu()
     assert hmcontract.menu_children_errors(kids, "apps/store") == []
     kids = next(g for g in kids["children"] if g["id"] == "apps/store/system")["children"]
     assert {"id": "apps/store/system/vaultwarden", "title": {"en": "Passwords (Vaultwarden)"}, "kind": "group",
             "load": "menu/catalogue/vaultwarden"} in kids
-    nodes = c.get("/_hmc/api/menu/catalogue/vaultwarden").json()
+    nodes = catalogue_menu("vaultwarden")
     assert hmcontract.menu_children_errors(nodes, "apps/store/system/vaultwarden") == []
     nodes = nodes["children"]
     assert [n["id"] for n in nodes] == ["apps/store/system/vaultwarden/about", "apps/store/system/vaultwarden/install"]
@@ -370,9 +371,8 @@ def test_the_menu_catalogue_lists_products_and_their_install_form(house):
     assert inst["form"][0]["choices"] == ["99.0.0", catalogue_pin("vaultwarden", "ward")] and inst["form"][0]["default"] == "99.0.0"
     about = c.get("/_hmc/api/" + nodes[0]["read"]).json()
     assert about["values"]["state"] == "available" and about["installed"] is False
-    assert c.get("/_hmc/api/menu/catalogue/nope").status_code == 404
     catalogue.install_entry("vaultwarden", ADMIN)
-    nodes = c.get("/_hmc/api/menu/catalogue/vaultwarden").json()["children"]
+    nodes = catalogue_menu("vaultwarden")["children"]
     assert [n["id"] for n in nodes] == ["apps/store/system/vaultwarden/about"]
 
 
@@ -645,7 +645,7 @@ def test_a_person_asks_for_an_instance_and_an_admin_installs_or_refuses_it(house
     login(c, "anna", "linden harbour copper lantern")
     page = c.get("/_hmc/account").text
     assert 'action="/_hmc/account/instances"' in page and '<option value="hmtree">HMTree</option>' in page
-    kids = {n["id"]: n for n in c.get("/_hmc/api/menu").json()["sections"][0]["children"]}
+    kids = {n["id"]: n for n in settings_menu(handle="anna", is_admin=False)["sections"][0]["children"]}
     assert kids["account/instances"]["create"]["form"][0]["choices"] == ["hmtree"]
     r = c.post("/_hmc/account/instances", data={"product": "hmtree", "name": "hmtree-x"})
     assert r.status_code == 400 and "a-z and 0-9" in r.text

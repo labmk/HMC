@@ -3,7 +3,7 @@ on the facts or resource it acts on, so no node is a `form` with an empty `form`
 whole admin menu, and a routing rule's page, which is loaded when it opens."""
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
 from test_apps_control import full, manifest, prom, stoppable  # noqa: F401  (fixtures)
-from test_menu import API, nodes
+from test_menu import API, app_sections, nodes, settings_menu
 from test_menu_routing import _art, NEW
 from test_person_api import H, _bearer
 from test_routing import api, issue  # noqa: F401  (fixtures)
@@ -18,7 +18,7 @@ def test_no_menu_node_is_a_form_with_no_fields(api):
     c = api
     _art()
     tok = _bearer(c)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert _empty_forms(doc["sections"]) == []
     c.post(API + "routing/rulesets", headers=H(tok), json=NEW)
     assert _empty_forms(c.get(API + "menu/routing", headers=H(tok)).json()["children"]) == []
@@ -39,10 +39,8 @@ def test_the_drive_actions_are_commands_on_the_targets():
 
 
 def test_an_apps_page_has_no_form_with_no_fields(stoppable):
-    c = stoppable.client
-    tok = _bearer(c)
     for app in ("hmdemo", "hmc"):
-        page = c.get(API + f"menu/apps/{app}", headers=H(tok)).json()["children"]
+        page = app_sections(app)["children"]
         assert _empty_forms(page) == [], app
     # an HM app's Backup nodes too
     from app import menu

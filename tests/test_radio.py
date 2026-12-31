@@ -2,6 +2,7 @@
 import pytest
 
 from app import radio
+from test_menu import settings_menu
 
 HOST = "192.168.15.90"
 
@@ -55,6 +56,6 @@ def test_a_radio_that_is_off_says_so_and_never_slows_system(admin, box):
     assert admin.put("/_hmc/api/system/radio/alarm", json={"hour": 9}).status_code == 502
     r = admin.get("/_hmc/system/tvs")
     assert 'href="/_hmc/system/radio"' in r.text and "does not answer" not in r.text
-    node = [n for s in admin.get("/_hmc/api/menu").json()["sections"] for n in s.get("children", [])
+    node = [n for s in settings_menu()["sections"] for n in s.get("children", [])
             if n["id"] == "system/radio"]
     assert node and node[0]["kind"] == "link" and node[0]["href"] == "/_hmc/system/radio"

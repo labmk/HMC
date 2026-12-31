@@ -8,7 +8,7 @@ import pytest
 
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
 from app import setup
-from test_menu import API, member, nodes
+from test_menu import API, app_sections, member, nodes, settings_menu
 from test_person_api import H, _bearer
 from test_catalogue_install import house  # noqa: F401  (the fixture)
 from test_setup import box  # noqa: F401  (tvblock deployed, the script answering)
@@ -33,7 +33,7 @@ def children(c, tok):
 def test_the_app_group_declares_settings_and_it_validates(box):
     b, c = box
     tok = tok_of(c)
-    app = c.get(API + "menu/apps/tvblock", headers=H(tok)).json()
+    app = app_sections("tvblock")
     assert hmcontract.menu_children_errors(app, "apps/catalogue/tvblock") == []
     node = next(n for n in app["children"] if n["id"] == BASE)   # the app's own card, top level (2.9)
     assert node["kind"] == "group" and node["load"] == "menu/apps/{app}/settings"
@@ -82,8 +82,6 @@ def test_a_failing_script_fails_the_node_not_the_menu(box):
     b.answers["read"] = "not json"
     r = c.get(API + "menu/apps/tvblock/settings", headers=H(tok))
     assert r.status_code == 502 and "did not answer" in r.json()["error"]
-    assert c.get(API + "menu", headers=H(tok)).status_code == 200
-    assert c.get(API + "menu/apps/tvblock", headers=H(tok)).status_code == 200
 
 
 def test_save_sends_what_the_web_form_sends(box):
@@ -155,7 +153,7 @@ def test_pair_and_remove_send_the_fields_op(box):
 def test_every_node_validates_in_the_whole_menu(box):
     _, c = box
     tok = tok_of(c)
-    doc = c.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     for n in nodes(children(c, tok)["children"]):
         for k in ("load", "list"):

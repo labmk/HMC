@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app import agent, apitokens, db, models, onboard, services
 from conftest import ADMIN, ADMIN_PW
-from test_menu import API, member, nodes, reads
+from test_menu import API, member, nodes, reads, settings_menu
 from test_person_api import H, _bearer
 from test_secrets_ui import audit_text
 
@@ -34,6 +34,8 @@ def fake_agent(monkeypatch, policy_pass="host-pass"):
         if verb == "host.state":
             return {"uptime": 60, "load": [0.1, 0.1, 0.1], "memory": {"total": 2, "available": 1},
                     "disk": {"total": 2, "used": 1, "free": 1}, "pending": None}
+        if verb == "web_access.list":
+            return {"resources": []}
         raise agent.Unreachable("no agent in tests")
     monkeypatch.setattr(agent, "call", call)
     return state
@@ -51,20 +53,21 @@ def test_system_links_open_pages_hmc_serves(admin, monkeypatch):
     """contract 2.7 `link`: the pages the web System page reaches by a row, each an href that is a
     real HMC page (a link to a 404 is a menu that lies)."""
     fake_agent(monkeypatch)
-    doc = admin.get(API + "menu", headers=H(_bearer(admin))).json()
+    doc = settings_menu()
     links = {n["id"]: n["href"] for n in nodes(doc["sections"]) if n["kind"] == "link"}
     assert {k: v for k, v in links.items() if v != f"/_hmc/{k}"} == {
         "system/files": "/_hmc/files", "system/audit": "/_hmc/audit", "system/diag": "/_hmc/diag"}
     # HMC#616: a web fold with no native screen is a link to its page, at the path its id names
     assert links["system/tokens"] == "/_hmc/system/tokens" and "#" not in "".join(links.values())
     for href in links.values():
-        assert admin.get(href).status_code == 200, href
+        response = admin.get(href)
+        assert response.status_code == 200 and response.url.path != "/_hmc/login", href
 
 
 def test_settings_and_system_nodes(admin, monkeypatch):
     fake_agent(monkeypatch)
     tok = _bearer(admin)
-    doc = admin.get(API + "menu", headers=H(tok)).json()
+    doc = settings_menu()
     assert hmcontract.menu_errors(doc) == []
     assert [s["id"] for s in doc["sections"]] == ["account", "apps", "settings", "system"]
     found = [n for n in nodes(doc["sections"]) if n["id"].split("/")[0] in ("settings", "system")]
