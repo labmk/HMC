@@ -71,9 +71,17 @@ Keep it on power and on a trusted network.
 ## Back up and rebuild
 
 The guest disk holds `/srv/hm` and survives stopping or restarting the VM. Deleting
-or replacing the VM removes that copy. Set up [HMC and app backups](admin.md#keep-a-second-copy-outside-the-house)
-with a target outside the Mac, and keep the restore credentials separately. Check that the
-off-site copy includes HMC, HMTree and HMTrip, then try a restore before relying on it.
+or replacing the VM removes that copy.
+
+1. Install **Backups (zerobyte)** from the HMC App Store and wait for it to start.
+2. In the Debian guest, run `sudo bash macos/hmc-backup-bridge` from the directory
+   where you extracted the HMC installer. The bridge gives the backup service
+   access to HMC's authenticated snapshot hooks. Its socket binds to the guest's
+   Podman interface and starts with the backup service.
+3. Set up [app backups](admin.md#back-up-an-app) and an
+   [off-site copy](admin.md#keep-a-second-copy-outside-the-house) with a target outside the Mac.
+   Keep the restore credentials separately. Check that the off-site copy includes HMC,
+   HMTree and HMTrip, then try a restore before relying on it.
 
 For a rebuild, make a final backup, stop the old VM and keep its disk until the restored
 copy passes its checks. Create a new VM from the configuration, keeping the household's

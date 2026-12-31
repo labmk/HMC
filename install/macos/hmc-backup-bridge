@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Connect the Debian VM's rootful backup pod to HMC's loopback listener.
+set -euo pipefail
+
+if [[ $EUID != 0 ]]; then
+  printf 'Run this inside the HMC guest as root.\n' >&2
+  exit 1
+fi
+if ! systemctl is-active --quiet bckp.service; then
+  printf 'Install and start Backups from the HMC App Store first.\n' >&2
+  exit 1
+fi
+
+network=$(podman inspect bckp-app --format '{{range $name, $value := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}')
+if [[ $network != podman-default-kube-network ]]; then
+  printf 'The backup pod must be on the standard Podman Kubernetes bridge.\n' >&2
+  exit 1
+fi
+interface=$(podman network inspect "$network" --format '{{.NetworkInterface}}')
+gateway=$(podman network inspect "$network" --format '{{range .Subnets}}{{.Gateway}}{{"\n"}}{{end}}' | awk '/^[0-9.]+$/{print; exit}')
+if [[ ! $interface =~ ^podman[0-9]+$ || ! $gateway =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  printf 'Could not identify the backup pod’s IPv4 bridge address.\n' >&2
+  exit 1
+fi
+
+cat > /etc/systemd/system/hmc-backup-bridge.socket <<UNIT
+[Unit]
+Description=HMC backup access from the guest's Podman bridge
+After=bckp.service
+
+[Socket]
+ListenStream=$gateway:8144
+BindToDevice=$interface
+
+[Install]
+WantedBy=bckp.service
+UNIT
+
+cat > /etc/systemd/system/hmc-backup-bridge.service <<'UNIT'
+[Unit]
+Description=Forward the guest backup connection to HMC
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8144
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UNIT
+
+systemctl daemon-reload
+systemctl enable hmc-backup-bridge.socket
+systemctl restart hmc-backup-bridge.socket
