@@ -5,6 +5,8 @@ Details for the person who runs the server. The step-by-step tasks are in [start
 
 ## Install
 
+For Apple silicon, see [VM setup, startup and recovery](apple-silicon.md).
+
 As root on the host:
 
 ```sh

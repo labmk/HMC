@@ -39,7 +39,8 @@ Grafana and Ollama. You can grant access to each app separately.
 
 ## Install
 
-Start with a dedicated x86-64 or ARM64 Linux machine with four cores, 16 GB of memory and
+On an Apple silicon Mac, [run HMC in a Debian virtual machine](docs/apple-silicon.md).
+On a dedicated x86-64 or ARM64 Linux machine, start with four cores, 16 GB of memory and
 250 GB of storage. Supported distributions include openSUSE Leap 16, Fedora, Rocky Linux or RHEL 10, Debian 13 or Ubuntu 26.04.
 
 Install Podman 5 with the system's package manager. Then, as root in an empty folder:

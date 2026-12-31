@@ -1,0 +1,28 @@
+minimumLimaVersion: 2.3.2
+vmType: vz
+arch: aarch64
+base:
+  - template:_images/debian-13
+cpus: 4
+memory: 16GiB
+disk: 250GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+ssh:
+  loadDotSSHPubKeys: false
+propagateProxyEnv: false
+networkOpts:
+  hostLoopback: false
+portForwards:
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    guestPort: 443
+    hostIP: 127.0.0.1
+    hostPort: 443
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    guestPortRange: [1, 65535]
+    proto: any
+    ignore: true
