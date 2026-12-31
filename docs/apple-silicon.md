@@ -8,19 +8,23 @@ Keep it on power and on a trusted network.
 ## Set up the Mac and the virtual machine
 
 1. Reserve the Mac's LAN address in your router. Add a local DNS record such as
-   `hmc.home.arpa` that points to that address. Use `/usr/sbin/lsof -nP -iTCP:443 -sTCP:LISTEN` on the Mac to check that HTTPS is available.
+   `hmc.home.arpa` that points to that address. Use `lsof -nP -iTCP:443 -sTCP:LISTEN`
+   on the Mac to check that HTTPS is available.
 2. Install Lima with `brew install lima`. Download the
    [Debian VM configuration](../install/macos/lima.yaml) as `lima.yaml`.
-3. Run this from the directory with `lima.yaml`, substituting the reserved LAN address:
+3. Run this from the directory with `lima.yaml`:
 
    ```sh
-   limactl start --name=hmc --set '.portForwards[0].hostIP = "192.168.1.20"' lima.yaml
+   limactl start --name=hmc lima.yaml
    limactl shell hmc
    ```
 
    The VM uses Apple Virtualization and never mounts the Mac's home directory.
-   The configuration forwards HTTPS only. The Mac listens on the chosen address
-   and the VM keeps the app, database, and management ports inside the guest.
+   The configuration forwards HTTPS only. Lima listens on all Mac interfaces because
+   macOS restricts unprivileged HTTPS forwarding to a wildcard address. Use this
+   profile on a trusted network, with inbound HTTPS limited to the household and no
+   HTTPS forwarding on the router. App, database and management ports stay inside
+   the guest.
 4. [Install HMC](start.md#3-run-the-setup) inside the VM. First run `sudo -i` and
    `apt update && apt install podman python3 curl`. Choose **production**, **local**,
    the default data root, and the HTTPS address from step 1. Keep the secrets key
@@ -59,8 +63,8 @@ Keep it on power and on a trusted network.
   Restart the Mac and check that another device can sign in and open both apps
   again, before relying on the Mac as the household server.
 - When the service is enabled, use `limactl autostart disable hmc`
-  before a planned stop. Check `limactl list` and `limactl shell hmc sudo systemctl status hmc-traefik` if the server does not come back. If the LAN address changes,
-  adjust the VM's `portForwards` through `limactl edit hmc` while it is stopped.
+  before a planned stop. Check `limactl list` and `limactl shell hmc sudo systemctl status hmc-traefik` if the server
+  does not come back. If the LAN address changes, update the local DNS record.
 - Check free space on the Mac as well as inside the VM. Lima grows the guest disk
   as it is used. HMC's space warnings report the filesystem inside the guest.
 
