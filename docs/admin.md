@@ -200,6 +200,12 @@ An app that finds names in its items lists them under the app's name, **Persons*
 Under **Ladder**, a document is read on Basic first and read again on Advanced and Best only when the
 answer is not usable. Off ends the ladder there.
 
+**Review the catalogue** in the same place recommends a model per function. Every model that could serve it
+does the same invented jobs with known answers; the cheapest with at least 95% right and no unusable answer
+is recommended. **Stronger** appears when a tested model did better. One review spends at most $2 on tests,
+cheapest models first, and the next one continues. Results are kept for 90 days. A local model is tested
+once the function uses it or is local only. The review changes no choice.
+
 ### Limit what it costs
 
 Each provider's card in **Settings › AI tokens** has a monthly limit. HMC stops using the provider

@@ -223,33 +223,52 @@ def review_proposal(con, action):
     jid = e(job['id'])
     rec = recommendations(res)
     out = ('<section class="subsec"><h2>'+e(t('task.proposal', at=res['at']))+'</h2><ul class="hmc-report">'+lines+'</ul>'
-           +('<h3>'+e(t('mdl.recommended'))+'</h3>'+rec if rec else '')
            +(pages.fold(e(t('task.left_out')), '<ul class="hmc-report">'+dropped+'</ul>', sub=str(len(res['dropped']))) if dropped else '')
            # one row with a gap: stacked forms touched at phone width (HMC#542)
            +'<div class="hmc-actions"><form method="post" action="'+action+'/apply"><input type="hidden" name="job" value="'+jid+'">'
            '<button class="btn-primary" type="submit">'+e(t('ops.apply'))+'</button></form>'
            '<form method="post" action="'+action+'/discard"><input type="hidden" name="job" value="'+jid+'">'
            '<button type="submit">'+e(t('task.discard'))+'</button></form></div></section>')
+    if rec:                     # a section of its own: Apply writes the changes above, never these
+        out += '<section class="subsec"><h2>'+e(t('mdl.recommended'))+'</h2>'+rec+'</section>'
     return out
 
 
 def recommendations(res):
-    """Per function the reviewer's pick on price against performance, and one cheaper and one
-    stronger model, each with its reason (docs/architecture.md 3). Shown, never applied:
-    a person chooses in Settings, Models, By purpose."""
-    from . import pages
+    """Per function, under its own heading: the cheapest model that passed the test, a better one
+    where there is one, and every result in a fold (modeltest.py). Shown, never applied: a person
+    chooses in Settings, Models, By purpose. A review from before the test shows nothing."""
+    from . import modelcat, modeltest, pages
     e = pages.e
-    lines = ''
+    cost = lambda r: modelcat.money(r['usd'], 'USD') if r['usd'] is not None else r['cost'] or t('mdl.not_measured')
+    right = lambda r: f"{int(r['score'] * 1000) / 10:g}%"
+    name = lambda r: '<strong>'+e(r['model'])+'</strong> ('+e(modelcat.PROVIDER_NAME.get(r['backend'], r['backend']))+')'
+    line = lambda r: e(t('task.result', right=right(r), cost=cost(r), s=f"{r['seconds']:.1f}") if r['usd'] is not None or r['cost']
+                       else t('task.result_here', right=right(r), s=f"{r['seconds']:.1f}"))
+    out = ''
     for p, rec in (res.get('recommend') or {}).items():
-        parts = []
-        for slot, label in (('pick', t('mdl.recommended')), ('cheaper', t('task.cheaper')), ('stronger', t('task.stronger'))):
-            r = rec.get(slot)
-            if r:
-                parts.append(e(label)+': <strong>'+e(r['model'])+'</strong> ('+e(r['backend'])+')'
-                             +(' <span class="hmc-muted">'+e(r['reason'])+'</span>' if r['reason'] else ''))
-        lines += '<li>'+e(pages.title_say(p))+'<br>'+'<br>'.join(parts)+'</li>'
-    return ('<ul class="hmc-report">'+lines+'</ul><p class="hmc-hint">'
-            + pages.th('task.yours', link='<a href="/_hmc/settings/models">', end='</a>') + '</p>') if lines else ''
+        if not rec.get('tested') and not rec.get('untested'):
+            continue
+        out += '<h3>'+e(pages.title_say(p))+'</h3>'
+        pick, better = rec['pick'], rec['stronger']
+        if pick:
+            out += '<p>'+e(t('mdl.recommended'))+': '+name(pick)+'<br>'+line(pick)+'</p>'
+            out += ('<p>'+e(t('task.stronger'))+': '+name(better)+'<br>'+line(better)+'</p>' if better
+                    else '<p class="hmc-hint">'+e(t('task.no_better'))+'</p>')
+        else:
+            out += '<p>'+e(t('task.none_passed') if rec['tested'] else t('task.none_tested'))+'</p>'
+        rows = ''.join('<tr><th scope="row">'+e(r['model'])+'</th><td>'+e(t('task.pass') if r['passed'] else t('task.fail'))+'</td><td>'
+                       +e(right(r))+'</td><td>'+str(r['unusable'])+' / '+str(r['jobs'])+'</td><td>'+e(cost(r))+'</td><td>'
+                       +f"{r['seconds']:.1f} s"+'</td></tr>' for r in rec['tested'])
+        table = ('<div class="hmc-scroll"><table class="hmc-people"><thead><tr>'
+                 +''.join('<th>'+e(h)+'</th>' for h in (t('task.c_model'), t('task.c_test'), t('task.c_right'), t('task.c_unusable'),
+                                                         t('mdl.cost'), t('task.c_time')))
+                 +'</tr></thead><tbody>'+rows+'</tbody></table></div>') if rows else ''
+        left = ''.join('<li>'+e(r['model'])+': '+e(r['why'])+'</li>' for r in rec['untested'])
+        out += pages.fold(e(t('task.all_tested', fn=pages.title_say(p))), table + ('<h4>'+e(t('task.untested'))+'</h4><ul class="hmc-report">'+left+'</ul>' if left else ''),
+                          sub=str(len(rec['tested'])))
+    return ('<p class="hmc-hint">'+e(t('task.test_lead', need=f'{modeltest.PASS * 100:.0f}'))+'</p>'+out+'<p class="hmc-hint">'
+            + pages.th('task.yours', link='<a href="/_hmc/settings/models">', end='</a>') + '</p>') if out else ''
 
 
 def check_results(result):
