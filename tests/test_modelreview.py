@@ -342,6 +342,45 @@ def test_a_recommendation_is_kept_only_for_a_model_the_catalogue_lists_for_it_af
     assert modelreview.check(_answer(), CAT, [], [], set())["recommend"] == {}
 
 
+CLAUDES = {(m, "anthropic"): ["text.ask"] for m in
+           ("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6", "claude-haiku-5-5")}
+
+
+def _claude(pick, stronger=None, prices=None, ending=frozenset(), cat=CLAUDES):
+    a = lambda m: m and (m, "anthropic")
+    out = modelreview.check({"models": [], "recommendations": [_rec("text.ask", a(pick), stronger=a(stronger))]},
+                            cat, [], [], set(), anthropic_ids=[], held_prices=prices, ending=ending)
+    rec = out["recommend"]["text.ask"]
+    return rec["pick"]["model"], rec["stronger"] and rec["stronger"]["model"], rec
+
+
+def test_a_recommendation_moves_to_the_newest_version_of_its_line():
+    same = {k: (2.0, 10.0) for k in CLAUDES}
+    pick, stronger, rec = _claude("claude-haiku-5-5", "claude-sonnet-5-5", same)
+    assert (pick, stronger) == ("claude-haiku-5-5", "claude-sonnet-5-6")      # Haiku has no newer one
+    assert rec["stronger"]["reason"] == "Newer version of claude-sonnet-5-5. synthetic claude-sonnet-5-5"
+    assert rec["pick"]["reason"] == "synthetic claude-haiku-5-5"
+    # the older version as the pick and the newer as its alternative: one model, named once
+    assert _claude("claude-opus-5-5", "claude-opus-5-6", same)[:2] == ("claude-opus-5-6", None)
+
+
+def test_a_newer_version_that_costs_more_ends_or_lacks_the_function_is_not_moved_to():
+    new = ("claude-sonnet-5-6", "anthropic")
+    dearer = {("claude-sonnet-5-5", "anthropic"): (2.0, 10.0), new: (2.0, 12.0)}
+    assert _claude("claude-sonnet-5-5", prices=dearer)[0] == "claude-sonnet-5-5"
+    assert _claude("claude-sonnet-5-5", ending={new})[0] == "claude-sonnet-5-5"
+    assert _claude("claude-sonnet-5-5", cat={**CLAUDES, new: ["text.label"]})[0] == "claude-sonnet-5-5"
+    assert _claude("claude-sonnet-5-5")[0] == "claude-sonnet-5-6"             # a price not known does not hold it back
+
+
+def test_a_version_older_than_one_held_is_not_proposed():
+    out = modelreview.check(_answer(("claude-sonnet-5", "anthropic", ["text.ask"]), ("claude-haiku-5-6", "anthropic", ["text.ask"])),
+                            CLAUDES, [], [], set(), anthropic_ids=["claude-sonnet-5", "claude-haiku-5-6"])
+    assert [c["model"] for c in out["changes"] if c["new"]] == ["claude-haiku-5-6"]
+    assert {d["model"]: d["why"] for d in out["dropped"]} == \
+        {"claude-sonnet-5": "older than claude-sonnet-5-6, which the catalogue has"}
+
+
 def test_the_table_marks_the_newest_pick_once_the_catalogue_lists_it(admin):
     """Shown on the review page and as a mark in By purpose; the household's model is unchanged."""
     con = _con()

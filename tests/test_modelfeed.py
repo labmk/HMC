@@ -140,3 +140,18 @@ def test_the_models_page_saves_fetches_and_shows_the_feed(admin):
         assert r.status_code == 200 and "Model feed off." in r.text
     finally:
         srv.shutdown()
+
+
+def test_a_new_installation_reads_the_feed_on_github_and_an_empty_value_turns_it_off(client, monkeypatch):
+    con = db.connect()
+    try:
+        monkeypatch.delenv("HMC_AI_MODEL_FEED")
+        assert settings.source(modelfeed.KEY, con) == (settings.MODEL_FEED, "default")
+        assert settings.check(modelfeed.KEY, settings.MODEL_FEED).startswith("https://raw.githubusercontent.com/labmk/")
+        monkeypatch.setenv("HMC_AI_MODEL_FEED", "")
+        assert settings.source(modelfeed.KEY, con) == ("", "environment")
+        monkeypatch.delenv("HMC_AI_MODEL_FEED")
+        settings.put(con, "admin", modelfeed.KEY, "")
+        assert settings.source(modelfeed.KEY, con) == ("", "saved")
+    finally:
+        con.close()

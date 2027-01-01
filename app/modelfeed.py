@@ -3,7 +3,7 @@
 No provider publishes end dates as a feed or an API, so before this a retirement reached HMC only
 as a pasted notice (retire.py) and a new model or a price only with an HMC release (modelcat.SEED).
 The feed is `models.json` in the `hmmodels` repo (schema hm-models/1, its README); HMC reads it by
-URL (`ai.model_feed`, empty = off), once a day on the tick loop and on Save.
+URL (`ai.model_feed`, by default that repo on GitHub, empty = off), once a day on the tick loop and on Save.
 
 A changed file (its sha256 differs from the last applied one):
  - adds a model the catalogue lacks, with the feed's functions and price;

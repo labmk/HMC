@@ -379,6 +379,7 @@ def inside(spec: str, now: float | None = None) -> bool:
 
 # key -> (environment seed, default, validator, label, what it does, empty value allowed).
 ANDROID_LATEST = "https://github.com/labmk/hmdroid/releases/latest/download/HMC.apk"
+MODEL_FEED = "https://raw.githubusercontent.com/labmk/hmmodels/main/models.json"
 # What HMC itself wrote into mobile.android_url while it published APKs (HMC <= 2.26).
 _SELF_SERVED_APK = re.compile(r"/_hmc/mobile/HMC-[0-9]+\.[0-9]{2}\.[0-9]+\.apk$")
 
@@ -533,8 +534,8 @@ KEYS = {
     "ai.review_every": ("HMC_AI_REVIEW_EVERY", "monthly", _one_of("weekly", "monthly", "quarterly"), "Review every",
                         "At 04:00: Monday, the 1st, or the 1st of a quarter.", False),
     # HMC#512: new models, prices and retirements from the hmmodels file, read daily. Empty: off.
-    "ai.model_feed": ("HMC_AI_MODEL_FEED", "", _feed_url, "Model feed",
-                      "The URL of models.json (hm-models/1). Empty: no feed.", False),
+    "ai.model_feed": ("HMC_AI_MODEL_FEED", MODEL_FEED, _feed_url, "Model feed",
+                      "The URL of models.json (hm-models/1). Default: the hmmodels repository. Empty: no feed.", True),
     # Automatic updates (docs/architecture.md): on for every app HMC
     # deploys and for HMC, each one opted out by name; only inside the window.
     "updates.window": ("HMC_UPDATES_WINDOW", "03:00-05:00", _window, "Update window",

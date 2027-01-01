@@ -2,6 +2,12 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Newer model versions in the review (5.03.1)
+
+- A recommendation of the catalogue review moves to the newest version of the model's line, unless that one costs more.
+- The review no longer proposes a version older than one the catalogue has.
+- A new installation reads the model feed from the hmmodels repository; an empty address still turns it off.
+
 ## Install on Apple silicon (5.03.0)
 
 - Add a Debian VM configuration and a runbook for LAN access, boot startup, recovery and Mac-hosted Ollama.
