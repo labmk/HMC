@@ -15,6 +15,10 @@ name, the five model functions only, a cloud model its provider's key lists, an 
 present in the registry. A function a model is set to, for the household or an app, is never
 removed. The image-search and OCR rows run inside the apps and are not reviewed.
 
+A model favours the names it learned, so a newer version is settled here and not in the prompt: a
+recommendation moves to the newest catalogue version of its line (modelnew.parse) that serves the
+function and is not known to cost more, and a version older than one held is not proposed.
+
 The schedule (`ai.review_auto`, `ai.review_every`) enqueues the same job in a calendar slot at
 04:00: Monday, the 1st, the 1st of a quarter. The first tick only arms it, so an update does not
 call a paid model on start, and a household with no cloud model to review with is skipped."""
@@ -198,6 +202,20 @@ def in_use(con) -> set[tuple[str, str, str]]:
     return out
 
 
+def prices(con) -> dict[tuple[str, str], tuple[float, float]]:
+    """{(model, backend): (in, out)} of the priced cloud rows."""
+    return {(r["model"], r["backend"]): (r["price_in"], r["price_out"]) for r in con.execute(
+        "SELECT model, backend, price_in, price_out FROM models_catalogue WHERE removed_at IS NULL "
+        "AND price_in IS NOT NULL AND price_out IS NOT NULL")
+        if r["backend"] in modelcat.PROVIDER_OF}
+
+
+def retiring(con) -> set[tuple[str, str]]:
+    """{(model, backend)} with a shutdown date: never the newer version a recommendation moves to."""
+    return {(r["model"], r["backend"]) for r in con.execute(
+        "SELECT model, backend FROM models_catalogue WHERE COALESCE(retires_on, '')<>''")}
+
+
 def unpriced(con) -> set[tuple[str, str]]:
     """{(model, backend)} of the cloud rows without a price: the only rows a review may price."""
     return {(r["model"], r["backend"]) for r in con.execute(
@@ -214,11 +232,23 @@ def _price(m: dict) -> list[float] | None:
     return p if all(0 < v <= 1000 for v in p) else None
 
 
-def _recommend(answer: dict, after: dict, local_only: dict) -> tuple[dict, list[dict]]:
+def _newer(model: str, backend: str, rows) -> list[str]:
+    """The models of `rows` ({(model, backend)}) that are a newer version of `model`'s line, newest first."""
+    from . import modelnew      # late: it imports this module
+    p = modelnew.parse(backend, model)
+    if not p:
+        return []
+    line = [(q[1], m) for m, b in rows if b == backend and (q := modelnew.parse(b, m)) and q[0] == p[0] and q[1] > p[1]]
+    return [m for _, m in sorted(line, reverse=True)]
+
+
+def _recommend(answer: dict, after: dict, local_only: dict, price: dict, ending: set) -> tuple[dict, list[dict]]:
     """The answer's recommendations, kept only for a model the catalogue lists for that function
     once the proposal is applied (`after`: {(model, backend): purposes}), and never a cloud model
     for a local-only function. A function whose pick goes loses its alternatives with it: an
     alternative is "cheaper" or "stronger" than that pick (docs/architecture.md 3).
+    Each one moves to the newest version of its line first, unless that one is known to cost more
+    or is shutting down; an alternative that then names the pick itself goes.
     Returns ({function: {pick, cheaper, stronger}}, dropped)."""
     out, dropped = {}, []
     for rec in (answer.get("recommendations") or [])[:20]:
@@ -231,6 +261,12 @@ def _recommend(answer: dict, after: dict, local_only: dict) -> tuple[dict, list[
                 kept[slot] = None
                 continue
             model, backend = str(ref.get("model") or "").strip(), ref.get("backend")
+            reason, old = str(ref.get("reason") or ""), price.get((model, backend))
+            for m in _newer(model, backend, [k for k, ps in after.items() if p in ps and k not in ending]):
+                new = price.get((m, backend))
+                if not (old and new and (new[0] > old[0] or new[1] > old[1])):
+                    model, reason = m, f"Newer version of {model}. {reason}"
+                    break
             why = ""
             if p not in after.get((model, backend), ()):
                 why = f"recommended for {p}, which the catalogue does not list for it"
@@ -240,19 +276,23 @@ def _recommend(answer: dict, after: dict, local_only: dict) -> tuple[dict, list[
                 dropped.append({"model": model[:80], "backend": str(backend)[:20], "why": why})
                 kept[slot] = None
                 continue
-            kept[slot] = {"model": model, "backend": backend, "reason": str(ref.get("reason") or "")[:200]}
+            kept[slot] = {"model": model, "backend": backend, "reason": reason[:200]}
         if kept["pick"]:
-            out[p] = kept
+            same = [s for s in SLOTS if s != "pick" and kept[s]
+                    and all(kept[s][k] == kept["pick"][k] for k in ("model", "backend"))]
+            out[p] = {**kept, **dict.fromkeys(same)}
     return out, dropped
 
 
 def check(answer: dict, cat: dict, have: list[str] | None, openai_ids: list[str] | None, used: set,
           exists=in_registry, bare: set = frozenset(), local_only: dict | None = None,
-          gone: set = frozenset(), anthropic_ids: list[str] | None = None) -> dict:
+          gone: set = frozenset(), anthropic_ids: list[str] | None = None, held_prices: dict | None = None,
+          ending: set = frozenset()) -> dict:
     """The model's answer, checked, as {changes, dropped}. Pure apart from `exists` (the registry).
     `openai_ids`, `anthropic_ids`: what each key lists, None without a key or an answer.
     `bare`: the catalogue rows without a price (`unpriced`). A new cloud model, or one of those,
     carries the reviewer's price estimate; a price the household holds is never proposed over.
+    `held_prices`: {(model, backend): (in, out)} the catalogue has; `ending`: rows with a shutdown date.
     Why: an applied review added gpt-4o and three more as rows without a price, so the overview
     said "no price" for every function of each."""
     changes, dropped, new = [], [], 0
@@ -289,6 +329,9 @@ def check(answer: dict, cat: dict, have: list[str] | None, openai_ids: list[str]
             if backend == "ollama" and not _held(model, have) and not exists(model):
                 dropped.append({"model": model, "backend": backend, "why": "not in the Ollama library"})
                 continue
+            if newer := _newer(model, backend, cat):
+                dropped.append({"model": model, "backend": backend, "why": f"older than {newer[0]}, which the catalogue has"})
+                continue
             if not fns:
                 continue
             if new >= MAX_NEW:
@@ -308,7 +351,8 @@ def check(answer: dict, cat: dict, have: list[str] | None, openai_ids: list[str]
             changes.append({"model": model, "backend": backend, "new": False, "purposes": want,
                             "add": add, "remove": remove, "kept": kept, "reason": why, "price": price})
     after = {**cat, **{(c["model"], c["backend"]): c["purposes"] for c in changes}}
-    recommend, gone = _recommend(answer, after, local_only or {})
+    price = {**{(c["model"], c["backend"]): c["price"] for c in changes if c["price"]}, **(held_prices or {})}
+    recommend, gone = _recommend(answer, after, local_only or {}, price, ending)
     return {"changes": changes, "dropped": dropped + gone, "recommend": recommend}
 
 
@@ -355,7 +399,7 @@ def run(ctx):
     ctx.check()
     ctx.progress("Checking the answer", 2, 3)
     out = check(answer, cat, have, openai_ids, in_use(con), bare=unpriced(con), local_only=lo, gone=removed(con),
-                anthropic_ids=anthropic_ids)
+                anthropic_ids=anthropic_ids, held_prices=prices(con), ending=retiring(con))
     ctx.progress("Proposed", 3, 3)
     return {"at": time.strftime("%Y-%m-%d"), "reviewer": who, **out}
 

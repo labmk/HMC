@@ -12,6 +12,7 @@ os.environ.setdefault("HMC_ORIGIN", "http://testserver")
 os.environ.setdefault("HMC_INSECURE_COOKIE", "1")
 # the folds a module gates show, as on a host set up before modules; test_modules.py unsets it
 os.environ.setdefault("HMC_MODULES", "backup,monitoring,updates")
+os.environ.setdefault("HMC_AI_MODEL_FEED", "")   # the default is on GitHub: no test reads the network
 os.environ.pop("HMC_ADMIN_USER", None)
 os.environ.pop("HMC_ADMIN_HASH", None)
 os.environ.pop("HMC_SECRETS_KEY", None)  # a test opts in by patching config.SECRETS_KEY

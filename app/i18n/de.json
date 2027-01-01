@@ -798,7 +798,7 @@
   "set.ai.review_every": "Prüfen alle",
   "set.ai.review_every.hint": "Um 04:00: montags, am 1. oder am 1. eines Quartals.",
   "set.ai.model_feed": "Modell-Feed",
-  "set.ai.model_feed.hint": "Die URL von models.json (hm-models/1). Leer: kein Feed.",
+  "set.ai.model_feed.hint": "Die URL von models.json (hm-models/1). Standard: das Repository hmmodels. Leer: kein Feed.",
   "set.updates.window": "Update-Zeitfenster",
   "set.updates.window.hint": "Ortszeit. Eine App nimmt eine Minor- oder Patch-Version nur darin von selbst.",
   "set.updates.off": "Nicht von selbst aktualisiert",

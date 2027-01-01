@@ -798,7 +798,7 @@
   "set.ai.review_every": "Проверять",
   "set.ai.review_every.hint": "В 04:00: в понедельник, 1-го числа или 1-го числа квартала.",
   "set.ai.model_feed": "Лента моделей",
-  "set.ai.model_feed.hint": "Адрес models.json (hm-models/1). Пусто: без ленты.",
+  "set.ai.model_feed.hint": "Адрес models.json (hm-models/1). По умолчанию: репозиторий hmmodels. Пусто: без ленты.",
   "set.updates.window": "Окно обновлений",
   "set.updates.window.hint": "Местное время. Приложение само ставит минорный выпуск или исправление только в этом окне.",
   "set.updates.off": "Не обновляются сами",
