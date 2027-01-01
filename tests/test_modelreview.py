@@ -7,7 +7,7 @@ import json
 import time
 
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
-from app import central, db, house, jobs, modelcat, modelreview, models, settings
+from app import central, db, house, jobs, modelcat, modelreview, models, modeltest, settings
 
 
 def _con():
@@ -208,7 +208,8 @@ class _Ctx:
 def test_the_job_asks_the_households_cloud_model_with_what_hmc_can_connect(admin, monkeypatch):
     con = _con()
     try:
-        asked = {}
+        asked, tested = {}, []
+        monkeypatch.setattr(modeltest, "run", lambda ctx, wanted, *a: tested.append(wanted) or ({}, 0.0))
         monkeypatch.setattr(house, "openai_key", lambda con: "sk-synthetic")
         monkeypatch.setattr(modelreview, "openai_models", lambda key: [models.CLOUD_TEXT, models.CLOUD_VISION])
         monkeypatch.setattr(models, "ollama_models", lambda ep, timeout=3.0: ([models.VLM], ""))
@@ -222,10 +223,9 @@ def test_the_job_asks_the_households_cloud_model_with_what_hmc_can_connect(admin
         assert set(asked["user"]["functions"]) == set(modelreview.REVIEWED)
         assert asked["user"]["ollama_held"] == [models.VLM]
         assert all(m["backend"] in modelreview.BACKENDS for m in asked["user"]["catalogue"])
-        # the recommendation's inputs: capability, cost per 1000 jobs, reachable, local only
-        assert asked["user"]["local_only"] == {p: p in models.LOCAL_ONLY for p in modelreview.REVIEWED}
-        vlm = next(m for m in asked["user"]["catalogue"] if m["model"] == models.VLM)
-        assert set(vlm["capability"]) == set(vlm["cost_per_1000_jobs"]) == set(vlm["functions"]) and vlm["reachable"]
+        # the test takes what the proposal would make of the catalogue, and its results are the recommendation
+        assert (models.CLOUD_TEXT, "vision.extract") in {(w["model"], w["function"]) for w in tested[0]}
+        assert all(r["pick"] is None and r["untested"] for r in result["recommend"].values()) and result["spent"] == 0.0
         assert [(c["model"], c["add"]) for c in result["changes"]] == [(models.CLOUD_TEXT, ["vision.extract"])]
         assert asked["user"]["anthropic_available"] == []       # no Anthropic key held
         monkeypatch.setattr(house, "key", lambda con, provider: "sk-ant-synthetic" if provider == "anthropic" else None)
@@ -310,67 +310,44 @@ def test_a_review_prices_new_and_unpriced_cloud_models_only(admin):
         con.close()
 
 
-# --- the recommendation by price and performance (docs/architecture.md 3) -------------------
-
-def _rec(p, pick, cheaper=None, stronger=None):
-    ref = lambda m: m and {"model": m[0], "backend": m[1], "reason": f"synthetic {m[0]}"}
-    return {"function": p, "pick": ref(pick), "cheaper": ref(cheaper), "stronger": ref(stronger)}
-
-
-def test_a_recommendation_is_kept_only_for_a_model_the_catalogue_lists_for_it_after_apply():
-    answer = _answer((models.VLM, "ollama", ["vision.describe", "vision.extract"]),
-                     ("llava:13b", "ollama", ["vision.describe"]))
-    answer["recommendations"] = [
-        # an existing row gaining the function in this proposal: kept; a stronger one not listed for it: dropped
-        _rec("vision.extract", (models.VLM, "ollama"), stronger=(models.CLOUD_TEXT, "openai")),
-        # a new model of this proposal: kept; its cheaper alternative is listed for the function: kept
-        _rec("vision.describe", ("llava:13b", "ollama"), cheaper=(models.VLM, "ollama")),
-        # a model the catalogue does not hold at all: the function gets no recommendation
-        _rec("text.ask", ("made-up:1b", "ollama")),
-        # cloud for a local-only function: dropped
-        _rec("text.extract", (models.CLOUD_TEXT, "openai")),
-    ]
-    out = modelreview.check(answer, CAT, [models.VLM], [models.CLOUD_TEXT], set(), exists=lambda m: True,
-                            local_only={"text.extract": True})
-    rec = out["recommend"]
-    assert set(rec) == {"vision.extract", "vision.describe"}
-    assert rec["vision.extract"]["pick"]["model"] == models.VLM and rec["vision.extract"]["stronger"] is None
-    assert rec["vision.describe"]["pick"]["model"] == "llava:13b" and rec["vision.describe"]["cheaper"]["model"] == models.VLM
-    why = {d["model"]: d["why"] for d in out["dropped"]}
-    assert "does not list" in why["made-up:1b"] and "local only" in why[models.CLOUD_TEXT]
-    # an answer without recommendations (an older reviewer) still checks
-    assert modelreview.check(_answer(), CAT, [], [], set())["recommend"] == {}
-
+# --- what the model test takes (modeltest.py) ------------------------------------------------
 
 CLAUDES = {(m, "anthropic"): ["text.ask"] for m in
            ("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6", "claude-haiku-5-5")}
+SAME = {k: (2.0, 10.0) for k in CLAUDES}
 
 
-def _claude(pick, stronger=None, prices=None, ending=frozenset(), cat=CLAUDES):
-    a = lambda m: m and (m, "anthropic")
-    out = modelreview.check({"models": [], "recommendations": [_rec("text.ask", a(pick), stronger=a(stronger))]},
-                            cat, [], [], set(), anthropic_ids=[], held_prices=prices, ending=ending)
-    rec = out["recommend"]["text.ask"]
-    return rec["pick"]["model"], rec["stronger"] and rec["stronger"]["model"], rec
+def _taken(con, price=SAME, cat=CLAUDES, lo=None, used=frozenset(), have=(), ids=None):
+    listed = {"openai": None, "gemini": None, "anthropic": [m for m, _ in CLAUDES] if ids is None else ids}
+    wanted, why = modelreview.candidates(con, cat, listed, list(have), price, lo or {}, used)
+    return {w["model"] for w in wanted if (w["model"], w["backend"], w["function"]) not in why}, why
 
 
-def test_a_recommendation_moves_to_the_newest_version_of_its_line():
-    same = {k: (2.0, 10.0) for k in CLAUDES}
-    pick, stronger, rec = _claude("claude-haiku-5-5", "claude-sonnet-5-5", same)
-    assert (pick, stronger) == ("claude-haiku-5-5", "claude-sonnet-5-6")      # Haiku has no newer one
-    assert rec["stronger"]["reason"] == "Newer version of claude-sonnet-5-5. synthetic claude-sonnet-5-5"
-    assert rec["pick"]["reason"] == "synthetic claude-haiku-5-5"
-    # the older version as the pick and the newer as its alternative: one model, named once
-    assert _claude("claude-opus-5-5", "claude-opus-5-6", same)[:2] == ("claude-opus-5-6", None)
+def test_an_older_version_is_tested_only_while_the_newer_one_is_no_plain_replacement(admin):
+    con, new = _con(), ("claude-sonnet-5-6", "anthropic")
+    try:
+        newest = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"}
+        assert _taken(con)[0] == newest
+        assert "claude-sonnet-5-5" in _taken(con, price={**SAME, new: (2.0, 12.0)})[0]              # the newer costs more
+        assert "claude-sonnet-5-5" in _taken(con, cat={**CLAUDES, new: ["text.label"]})[0]           # or lacks the function
+        assert "claude-sonnet-5-5" in _taken(con, ids=["claude-sonnet-5-5"])[0]                      # or the key has no access
+        monthly = {k: v for k, v in SAME.items() if k != new}
+        got, why = _taken(con, price=monthly)
+        assert new[0] not in got and why[(*new, "text.ask")] == "no price"
+    finally:
+        con.close()
 
 
-def test_a_newer_version_that_costs_more_ends_or_lacks_the_function_is_not_moved_to():
-    new = ("claude-sonnet-5-6", "anthropic")
-    dearer = {("claude-sonnet-5-5", "anthropic"): (2.0, 10.0), new: (2.0, 12.0)}
-    assert _claude("claude-sonnet-5-5", prices=dearer)[0] == "claude-sonnet-5-5"
-    assert _claude("claude-sonnet-5-5", ending={new})[0] == "claude-sonnet-5-5"
-    assert _claude("claude-sonnet-5-5", cat={**CLAUDES, new: ["text.label"]})[0] == "claude-sonnet-5-5"
-    assert _claude("claude-sonnet-5-5")[0] == "claude-sonnet-5-6"             # a price not known does not hold it back
+def test_local_only_takes_no_cloud_model_and_a_local_one_waits_until_it_is_used(admin):
+    con, cat = _con(), {**CLAUDES, (models.QWEN25, "ollama"): ["text.ask"], ("absent:1b", "ollama"): ["text.ask"]}
+    try:
+        assert _taken(con, cat=cat, lo={"text.ask": True}, have=[models.QWEN25])[0] == {models.QWEN25}
+        got, why = _taken(con, cat=cat, have=[models.QWEN25])
+        assert models.QWEN25 not in got and (models.QWEN25, "ollama", "text.ask") in why
+        assert models.QWEN25 in _taken(con, cat=cat, have=[models.QWEN25], used={(models.QWEN25, "ollama", "text.ask")})[0]
+        assert "absent:1b" not in {m for m, _, _ in why}           # not pulled: no choice, not mentioned
+    finally:
+        con.close()
 
 
 def test_a_version_older_than_one_held_is_not_proposed():
@@ -387,19 +364,27 @@ def test_the_table_marks_the_newest_pick_once_the_catalogue_lists_it(admin):
     try:
         _hold_key(con)
         before = models.current(con)
-        pick = {"model": models.CLOUD_TEXT, "backend": "openai", "reason": "cheapest that extracts well"}
-        stronger = {"model": models.CLOUD_VISION, "backend": "openai", "reason": "best measured"}
-        new = {"model": "gpt-listed", "backend": "openai", "reason": "new"}
+        row = {"backend": "openai", "jobs": 8, "unusable": 0, "cost": None, "passed": True, "at": "2026-11-14"}
+        pick = {**row, "model": models.CLOUD_TEXT, "score": 0.96, "usd": 0.61, "seconds": 2.1}
+        stronger = {**row, "model": models.CLOUD_VISION, "score": 1.0, "usd": 7.2, "seconds": 5.0}
+        new = {**row, "model": "gpt-listed", "score": 1.0, "usd": 0.2, "seconds": 1.0}
+        f = lambda *tested, pick, stronger=None: {"pick": pick, "stronger": stronger, "tested": list(tested), "untested": []}
         jid = _finished(con, {"at": "2026-11-14", "reviewer": models.CLOUD_VISION, "dropped": [], "changes": [
             {"model": "gpt-listed", "backend": "openai", "new": True, "purposes": ["text.label"],
              "add": ["text.label"], "remove": [], "kept": [], "reason": "new"}],
-            "recommend": {"text.extract": {"pick": pick, "cheaper": None, "stronger": stronger},
-                          "text.label": {"pick": new, "cheaper": None, "stronger": None}}})
+            "recommend": {"text.extract": f(pick, stronger, pick=pick, stronger=stronger), "text.label": f(new, pick=new),
+                          "text.ask": f({**pick, "passed": False}, pick=None),
+                          # an older review's opinion, without a test: neither shown nor marked
+                          "vision.extract": {"pick": {"model": models.CLOUD_VISION, "backend": "openai", "reason": "trust me"},
+                                             "cheaper": None, "stronger": None}}})
         view = modelcat.view(con)
         # gpt-listed is not in the catalogue until Apply: only text.extract is marked
         assert modelreview.recommended(con, view) == {"text.extract": ("openai", models.CLOUD_TEXT)}
         page = admin.get("/_hmc/admin/tasks/modelreview").text
-        assert "<h3>Recommended</h3>" in page and "cheapest that extracts well" in page and "Stronger: <strong>" in page
+        assert "<h2>Recommended</h2>" in page and "<h3>Text: structured extraction</h3>" in page
+        assert "96% right, $0.61 per 1000 jobs, 2.1 s per job" in page and "Stronger: <strong>" in page
+        assert "No tested model passed" in page and "trust me" not in page.split("<h2>Recommended</h2>")[1].split("</section>")[0]
+        assert page.index("/discard") < page.index("<h2>Recommended</h2>")     # Apply is about the changes only
         html = web._models_fold(con)
         cell = html.split('id="mg-household-text-extract"')[1].split("</fieldset>")[0]
         assert f"{models.CLOUD_TEXT} (openai) · recommended</option>" in cell

@@ -2,6 +2,14 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Tested model recommendations (5.04.0)
+
+- The catalogue review tests the models for each function on invented jobs with known answers and recommends the cheapest that passes.
+- Each function has its own heading, with the share of right answers, the cost per 1000 jobs and the time per job. All results are in a fold.
+- A result is kept for 90 days, so a later review tests new models only. A review spends at most $2 on tests.
+- Part headings on every page are larger than the text below them.
+- A model that could not be tested is listed with the reason and never recommended.
+
 ## First backup (5.03.2)
 
 - Create local backup storage and protect HMC’s own snapshots when enrolling the first app. Use a filesystem volume with current Zerobyte.

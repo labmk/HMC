@@ -220,7 +220,7 @@ def run_one(issue, stopping=None, lane="main"):
         if job['kind'] == 'backfill':
             from . import backfill
             ctx.ends = time.monotonic() + backfill.DEADLINE
-        if job['kind'] == OWN_LANE:
+        if job['kind'] in (OWN_LANE, 'modelreview'):
             ctx.ends = time.monotonic() + service.DEADLINE
         result = service.run(ctx)
         con.execute("BEGIN IMMEDIATE")

@@ -112,6 +112,8 @@ def init(con) -> None:
                     "WHERE model=? AND backend=?", (json.dumps(purposes), json.dumps(cap), at, model, backend))
     from . import retire   # HMC#491: a model's end date and replacement
     retire.init(con)
+    from . import modeltest
+    modeltest.init(con)
 
 
 # --- the arithmetic (pure) ------------------------------------------------------------------
@@ -204,7 +206,8 @@ def view(con) -> dict:
     cur = settings.get("ai.currency", con)
     kwh = settings.get("ai.kwh_price", con)
     held = held_providers(con)
-    rows = []
+    from . import modeltest
+    rows, tested = [], modeltest.results(con)
     for r in con.execute("SELECT * FROM models_catalogue WHERE removed_at IS NULL ORDER BY rowid"):
         purposes = json.loads(r["review_purposes_json"] or r["purposes_json"])
         cap = json.loads(r["capability_json"])
@@ -217,10 +220,12 @@ def view(con) -> dict:
                "s_per_job": r["s_per_job"], "watts": r["watts"], "watts_source": r["watts_source"],
                "cost_measured_at": r["cost_measured_at"], "measured_at": r["measured_at"], "capability": {}, "cost": {}, "rank": {}}
         for p in purposes:
-            c = cap.get(p)
-            out["rank"][p] = rank(c if r["measured_at"] else None)
-            out["capability"][p] = (f"{c['value']} {c['metric']}, {r['measured_at']}"
-                                    if c and r["measured_at"] else "unmeasured")
+            c, at = cap.get(p), r["measured_at"]
+            if got := tested.get((r["model"], r["backend"], p)):        # the model test says more than a speed
+                c = {"metric": "% right", "value": f"{got['score'] * 100:.0f}"}
+                at = time.strftime("%Y-%m-%d", time.localtime(got["at"]))
+            out["rank"][p] = rank(c if at else None)
+            out["capability"][p] = f"{c['value']} {c['metric']}, {at}" if c and at else "unmeasured"
             out["cost"][p] = (cloud_cost(r["price_in"], r["price_out"], r["price_unit"], p, cur) if cloud
                               else local_cost(r["s_per_job"], r["watts"], float(kwh) if kwh else None))
         rows.append(out)

@@ -227,6 +227,8 @@ body:has(main.hmc-launcher) .hmc-bar { background: var(--base-0); }
 .hmc main h1 { font-size: 28px; margin: var(--space-2) 0 var(--space-4); }
 .hmc main h2 { font-size: var(--text-lg); font-weight: 650; margin: var(--space-5) 0 var(--space-3); }
 .hmc main :is(h3, h4) { font-size: var(--text-md); font-weight: 650; margin: var(--space-5) 0 var(--space-2); }
+/* between a section's title and the body: at the body's size a part's name read as a line of text */
+.hmc main h3 { font-size: calc((var(--text-md) + var(--text-lg)) / 2); font-weight: 700; }
 .hmc main h4 { color: var(--text-muted); }
 /* a heading that opens its box needs no room above it */
 .hmc main :is(.fold-body, .card, .hmc-part, .subsec, .rb-page) > :is(h2, h3, h4):first-child { margin-top: 0; }
@@ -726,7 +728,7 @@ details:not([open]) > summary > .hmc-info { display: none; }
 /* Settings › AI tokens › Spend per month (HMC#658): a bar per month per provider */
 .spend-card { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .spend-card:last-child { border-bottom: 0; }
-.spend-card h3 { margin: 0; font-size: var(--text-md); }
+.spend-card h3 { margin: 0; }
 .spend { display: block; width: 100%; max-width: 32rem; height: auto; }
 .spend-bar { fill: var(--accent); }
 .spend-ax { fill: var(--text-faint); font-size: 11px; font-family: var(--font-ui); }

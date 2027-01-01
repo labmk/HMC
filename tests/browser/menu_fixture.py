@@ -133,8 +133,9 @@ if os.environ.get('HMC_FIXTURE_MODELS'):
  # a finished review recommending the household's text model (docs/architecture.md 3)
  from app import jobs
  jid=jobs.enqueue(con,'modelreview','catalogue','synthetic',{})
- pick={'model':models.QWEN25,'backend':'ollama','reason':'synthetic: cheapest that extracts well'}
- con.execute("UPDATE jobs SET state='succeeded', result=? WHERE id=?",(json.dumps({'at':'2026-11-14','reviewer':'synthetic','dropped':[],'changes':[],'recommend':{'text.extract':{'pick':pick,'cheaper':None,'stronger':None}}}),jid))
+ pick={'model':models.QWEN25,'backend':'ollama','score':.98,'jobs':4,'unusable':0,'seconds':61.2,'usd':None,'cost':None,'passed':True,'at':'2026-11-14'}
+ weak={**pick,'model':models.CLOUD_TEXT,'backend':'openai','score':.91,'jobs':8,'unusable':1,'seconds':2.4,'usd':.82,'passed':False}
+ con.execute("UPDATE jobs SET state='succeeded', result=? WHERE id=?",(json.dumps({'at':'2026-11-14','reviewer':'synthetic','dropped':[],'changes':[],'recommend':{'text.extract':{'pick':pick,'stronger':None,'tested':[pick,weak],'untested':[{'model':models.CLOUD_VISION,'backend':'openai','why':'no price'}]},'text.label':{'pick':None,'stronger':None,'tested':[weak],'untested':[]}}}),jid))
 if os.environ.get('HMC_FIXTURE_CONTROL'):
  # HMC#391 control_acceptance.py: Prometheus answers synthetic series; the log carries a
  # synthetic credential the fold must mask
