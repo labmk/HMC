@@ -2,9 +2,15 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
-## First backup (5.03.1)
+## First backup (5.03.2)
 
 - Create local backup storage and protect HMC’s own snapshots when enrolling the first app. Use a filesystem volume with current Zerobyte.
+
+## Newer model versions in the review (5.03.1)
+
+- A recommendation of the catalogue review moves to the newest version of the model's line, unless that one costs more.
+- The review no longer proposes a version older than one the catalogue has.
+- A new installation reads the model feed from the hmmodels repository; an empty address still turns it off.
 
 ## Install on Apple silicon (5.03.0)
 
