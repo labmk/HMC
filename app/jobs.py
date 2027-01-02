@@ -20,18 +20,10 @@ from . import db
 
 ACTIVE = ("queued", "running")
 DEADLINE = 15 * 60
-# The actor of a job the schedule enqueues (modelreview.tick): not a handle (accounts.HANDLE has
-# no colon), so no person can be it, and the admin check below does not apply to it.
-SCHEDULED = "hmc:schedule"
-SCHEDULABLE = ("modelreview",)
 OWN_LANE = "inflow"
 TIMED = (OWN_LANE, "loadrun")          # payload["when"]: now, or a HH:MM to start at
 LATE = 30 * 60               # a start time missed by more than this is not made up by day
 MEASURES = ("benchmark", "loadrun")    # jobs that measure the host: never beside an inflow run
-
-
-def _scheduled(job) -> bool:
-    return job["actor"] == SCHEDULED and job["kind"] in SCHEDULABLE
 
 
 class Failure(Exception):
@@ -155,7 +147,7 @@ class Context:
                                    (self.job["subject"],)).fetchone()
             if not row or row["state"] == "Stopped" or row["revision"] != self.job["payload"]["revision"]:
                 raise Cancelled("Rule changed. This measurement was discarded.")
-        elif not _scheduled(self.job):
+        else:
             from . import accounts
             actor = accounts.active(con, self.job['actor'])
             if not actor or not actor['is_admin']:
@@ -210,7 +202,7 @@ def run_one(issue, stopping=None, lane="main"):
         con.commit()
         ctx = Context(con, job, issue, stopping)
         from . import accounts
-        if job['kind'] != 'measure' and not _scheduled(job):
+        if job['kind'] != 'measure':
             actor = accounts.active(con, job['actor'])
             if not actor or not actor['is_admin']:
                 raise Failure('The administrator account is no longer active.')

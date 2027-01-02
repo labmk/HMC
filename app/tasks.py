@@ -198,15 +198,15 @@ def job_card(con, kind, job):
 
 
 def review_proposal(con, action):
-    """The open proposal of the newest review: one line per model, Apply and Discard."""
+    """The open proposal of the newest review, one line per model with Apply and Discard, and below it
+    what the tests recommend now."""
     from . import modelreview, pages
     e = pages.e
+    rec = recommendations(modelreview.recommendation(con))
+    rec = rec and '<section class="subsec"><h2>'+e(t('mdl.recommended'))+'</h2>'+rec+'</section>'
     job = modelreview.pending(con)
     if not job:
-        last = modelreview.newest(con)
-        rec = recommendations((last or {}).get('result') or {})
-        return ('<section class="subsec"><h2>'+e(t('task.rec_of', at=last['result']['at']))+'</h2>'+rec+'</section>'
-                if rec else '')
+        return rec
     res = job['result']
     fns = lambda ps: ', '.join(pages.title_say(p) for p in ps)
     lines = ''
@@ -221,7 +221,6 @@ def review_proposal(con, action):
                   +('<br><span class="hmc-muted">'+e(c['reason'])+'</span>' if c['reason'] else '')+'</li>')
     dropped = ''.join('<li>'+e(d['model'])+' ('+e(d['backend'])+'): '+e(d['why'])+'</li>' for d in res.get('dropped', []))
     jid = e(job['id'])
-    rec = recommendations(res)
     out = ('<section class="subsec"><h2>'+e(t('task.proposal', at=res['at']))+'</h2><ul class="hmc-report">'+lines+'</ul>'
            +(pages.fold(e(t('task.left_out')), '<ul class="hmc-report">'+dropped+'</ul>', sub=str(len(res['dropped']))) if dropped else '')
            # one row with a gap: stacked forms touched at phone width (HMC#542)
@@ -229,15 +228,13 @@ def review_proposal(con, action):
            '<button class="btn-primary" type="submit">'+e(t('ops.apply'))+'</button></form>'
            '<form method="post" action="'+action+'/discard"><input type="hidden" name="job" value="'+jid+'">'
            '<button type="submit">'+e(t('task.discard'))+'</button></form></div></section>')
-    if rec:                     # a section of its own: Apply writes the changes above, never these
-        out += '<section class="subsec"><h2>'+e(t('mdl.recommended'))+'</h2>'+rec+'</section>'
-    return out
+    return out + rec            # a section of its own: Apply writes the changes above, never these
 
 
-def recommendations(res):
+def recommendations(found):
     """Per function, under its own heading: the cheapest model that passed the test, a better one
     where there is one, and every result in a fold (modeltest.py). Shown, never applied: a person
-    chooses in Settings, Models, By purpose. A review from before the test shows nothing."""
+    chooses in Settings, Models, By purpose."""
     from . import modelcat, modeltest, pages
     e = pages.e
     cost = lambda r: modelcat.money(r['usd'], 'USD') if r['usd'] is not None else r['cost'] or t('mdl.not_measured')
@@ -246,7 +243,7 @@ def recommendations(res):
     line = lambda r: e(t('task.result', right=right(r), cost=cost(r), s=f"{r['seconds']:.1f}") if r['usd'] is not None or r['cost']
                        else t('task.result_here', right=right(r), s=f"{r['seconds']:.1f}"))
     out = ''
-    for p, rec in (res.get('recommend') or {}).items():
+    for p, rec in found.items():
         if not rec.get('tested') and not rec.get('untested'):
             continue
         out += '<h3>'+e(pages.title_say(p))+'</h3>'

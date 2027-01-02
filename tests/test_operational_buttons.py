@@ -333,11 +333,8 @@ def test_a_planned_job_says_when_and_only_a_running_one_has_a_bar(admin, monkeyp
 
 def test_the_schedules_know_their_next_time():
     import datetime
-    from app import modelreview, space
+    from app import space
     at = lambda s: datetime.datetime.fromisoformat(s).timestamp()
     now = at("2026-12-23 14:00")                                                       # a Wednesday
     assert space.next_at("daily", now) == at("2026-12-24 03:00") and space.next_at("weekly", now) == at("2026-12-27 03:00")
-    assert space.next_at("off", now) is None and modelreview.next_at("off", "weekly", now) is None
-    assert modelreview.next_at("on", "weekly", now) == at("2026-12-28 04:00")
-    assert modelreview.next_at("on", "monthly", now) == at("2027-01-01 04:00")
-    assert modelreview.next_at("on", "quarterly", now) == at("2027-01-01 04:00")
+    assert space.next_at("off", now) is None

@@ -15,33 +15,25 @@ name, the five model functions only, a cloud model its provider's key lists, an 
 present in the registry. A function a model is set to, for the household or an app, is never
 removed. The image-search and OCR rows run inside the apps and are not reviewed.
 
-What the review recommends per function is measured, not asked: the models that could serve it take
-the model test (modeltest.py), and the cheapest that passes is the pick. A version is left out of the
-test when the catalogue has a newer one of its line (modelnew.parse) for the function that is not
-known to cost more, and a version older than one held is not proposed.
-
-The schedule (`ai.review_auto`, `ai.review_every`) enqueues the same job in a calendar slot at
-04:00: Monday, the 1st, the 1st of a quarter. The first tick only arms it, so an update does not
-call a paid model on start, and a household with no cloud model to review with is skipped."""
+What is recommended per function is measured, not asked (`live`): the cheapest model that passed the
+model test (modeltest.py). Cloud results come with the model feed, so a review pays for no cloud test;
+it tests the local models in use. A version is left out when a newer one of its line (modelnew.parse)
+passed and is not known to cost more, and a version older than one held is not proposed."""
 from __future__ import annotations
 
-import datetime
 import json
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.request
 
-from . import db, house, jobs, ladder, modelcat, models, modeltest, settings
+from . import db, house, jobs, modelcat, models, modeltest, settings
 
 REVIEWED = ("text.extract", "text.label", "text.ask", "vision.describe", "vision.extract")
 BACKENDS = ("ollama", "openai", "anthropic")   # what the review proposes
 MAX_NEW = 8                            # new models per review: a picker stays one screen
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 CALL_S = 300                           # the reviewer's answer
-HOUR = 4                               # the slot's local hour
-LAST = "ai.review_last"                # when the schedule last enqueued (or was armed), epoch s
 DONE = "ai.review_done"                # the job whose proposal was applied or discarded
 OPENAI_MODELS = "https://api.openai.com/v1/models"
 ANTHROPIC_MODELS = "https://api.anthropic.com/v1/models?limit=1000"
@@ -228,14 +220,13 @@ def _newer(model: str, backend: str, rows) -> list[str]:
     return [m for _, m in sorted(line, reverse=True)]
 
 
-def candidates(con, after: dict, listed: dict, have: list[str] | None, price: dict, lo: dict, used: set,
-               now: int | None = None) -> tuple[list[dict], dict]:
-    """([{model, backend, function, price}] the test takes, {(model, backend, function): why one is left
-    out}). after: {(model, backend): functions} once the proposal is applied; listed: {provider: the
-    ids its key lists, or None}; used: `in_use`. A model no key reaches, or not pulled, is not a choice
-    and is not mentioned."""
-    now, ending, out, why = now or int(time.time()), retiring(con), [], {}
-    limit = {b: ladder.over(con, b, now) for b in listed}
+def candidates(after: dict, listed: dict, have: list[str] | None, price: dict, lo: dict, used: set,
+               ending: set, passed: set) -> tuple[list[dict], dict]:
+    """([{model, backend, function, price}] that could serve each function, {(model, backend, function):
+    why a local one is not tested}). after: {(model, backend): functions}; listed: {provider: the ids to
+    choose from, or None}; used: `in_use`; ending: `retiring`; passed: {(model, backend, function)} that
+    passed the test. A model no key reaches, or not pulled, is not a choice and is not mentioned."""
+    out, why = [], {}
     for (m, b), fns in after.items():
         for p in (p for p in REVIEWED if p in fns):
             w, k = {"model": m, "backend": b, "function": p, "price": None}, (m, b, p)
@@ -248,15 +239,39 @@ def candidates(con, after: dict, listed: dict, have: list[str] | None, price: di
             if lo.get(p) or m not in (listed.get(b) or ()) or (m, b) in ending:
                 continue
             mine = price.get((m, b))
-            rows = [r for r, ps in after.items() if p in ps and r not in ending and r[0] in (listed.get(b) or ())]
+            rows = [r for r in after if (*r, p) in passed and r not in ending and r[0] in (listed.get(b) or ())]
             if any(not (mine and (n := price.get((x, b))) and (n[0] > mine[0] or n[1] > mine[1])) for x in _newer(m, b, rows)):
                 continue
             out.append({**w, "price": mine})
-            if not mine:
-                why[k] = "no price"
-            elif limit.get(b):
-                why[k] = "its provider is at the monthly limit"
     return out, why
+
+
+def live(con, have: list[str] | None = None, why: dict | None = None) -> dict:
+    """{function: {pick, stronger, tested, untested}} (modeltest.recommend) from what is known now, without
+    a call: the catalogue, the providers whose key is held, the feed's results and this server's own.
+    have: the local models pulled; left out, the ones in use or tested. why: the reasons of a run."""
+    cat, used, got, price = catalogue(con), in_use(con), modeltest.results(con), prices(con)
+    if have is None:
+        have = sorted({k[0] for k in (*used, *got) if k[1] == "ollama"})
+    rows = models.current(con)
+    listed = {b: [m for m, x in cat if x == b] if house.key(con, b) else None for b in LISTS}
+    passed = {k for k, r in got.items() if modeltest.passed(r)}
+    wanted, left = candidates(cat, listed, have, price, {p: rows[p]["local_only"] for p in REVIEWED}, used, retiring(con), passed)
+    left = {**left, **(why or {})}
+    for w in wanted:
+        k = (w["model"], w["backend"], w["function"])
+        if k in got or k in left or w["backend"] == "ollama":
+            continue
+        cheaper = [n for m, b, p in passed if (b, p) == k[1:] and (n := price.get((m, b)))]
+        left[k] = ("not needed: a cheaper model of this provider passes" if w["price"] and any(sum(n) <= sum(w["price"]) for n in cheaper)
+                   else "the model feed has no result for it yet")
+    watts = {r["model"]: r["watts"] for r in con.execute("SELECT model, watts FROM models_catalogue WHERE backend='ollama'")}
+    kwh, cur = settings.get("ai.kwh_price", con), settings.get("ai.currency", con)
+
+    def local_cost(m: str, seconds: float) -> str | None:
+        amount, _ = modelcat.local_cost(seconds, watts.get(m), float(kwh) if kwh else None)
+        return None if amount is None else modelcat.money(amount, cur)
+    return modeltest.recommend(wanted, got, left, local_cost)
 
 
 def check(answer: dict, cat: dict, have: list[str] | None, openai_ids: list[str] | None, used: set,
@@ -343,8 +358,6 @@ def run(ctx):
         raise jobs.Failure("OpenAI did not list the models the key reaches.")
     held = house.key(con, "anthropic")
     anthropic_ids = anthropic_models(held) if held else None
-    gem = house.key(con, "gemini")
-    listed = {"openai": openai_ids, "anthropic": anthropic_ids, "gemini": gemini_models(gem) if gem else None}
     cat = catalogue(con)
     rows = models.current(con)
     lo = {p: rows[p]["local_only"] for p in REVIEWED}
@@ -363,19 +376,12 @@ def run(ctx):
     used = in_use(con)
     out = check(answer, cat, have, openai_ids, used, bare=unpriced(con), gone=removed(con), anthropic_ids=anthropic_ids)
     after = {**cat, **{(c["model"], c["backend"]): c["purposes"] for c in out["changes"]}}
-    price = {**{(c["model"], c["backend"]): c["price"] for c in out["changes"] if c["price"]}, **prices(con)}
-    wanted, why = candidates(con, after, listed, have, price, lo, used)
-    take = [w for w in wanted if (w["model"], w["backend"], w["function"]) not in why]
-    left, spent = modeltest.run(ctx, take, {"openai": key, "anthropic": held, "gemini": gem}, settings.get("ai.ollama", con), 3, 4)
-    watts = {r["model"]: r["watts"] for r in modelcat.view(con)["rows"] if r["backend"] == "ollama"}
-    kwh, cur = settings.get("ai.kwh_price", con), settings.get("ai.currency", con)
-
-    def local_cost(m: str, seconds: float) -> str | None:
-        amount, _ = modelcat.local_cost(seconds, watts.get(m), float(kwh) if kwh else None)
-        return None if amount is None else modelcat.money(amount, cur)
-    recommend = modeltest.recommend(wanted, modeltest.results(con), {**why, **left}, local_cost)
+    wanted, why = candidates(after, {}, have, {}, lo, used, set(), set())       # no provider: the local models
+    left = modeltest.run(ctx, [w for w in wanted if (w["model"], w["backend"], w["function"]) not in why],
+                         settings.get("ai.ollama", con), 3, 4)
     ctx.progress("Proposed", 4, 4)
-    return {"at": time.strftime("%Y-%m-%d"), "reviewer": who, **out, "recommend": recommend, "spent": round(spent, 2)}
+    return {"at": time.strftime("%Y-%m-%d"), "reviewer": who, **out,
+            "untested": [{"model": m, "backend": b, "function": p, "why": w} for (m, b, p), w in left.items()]}
 
 
 def publish(ctx, result):
@@ -405,26 +411,18 @@ def pending(con) -> dict | None:
     return job
 
 
-def newest(con) -> dict | None:
-    """The newest finished review's job, applied or not: its recommendations stay shown."""
-    return jobs.view(con.execute("SELECT * FROM jobs WHERE kind='modelreview' AND state='succeeded' "
-                                 "ORDER BY created DESC, rowid DESC LIMIT 1").fetchone())
+def recommendation(con) -> dict:
+    """`live` for a page, with the newest review's reasons why a local model has no result."""
+    job = jobs.view(con.execute("SELECT * FROM jobs WHERE kind='modelreview' AND state='succeeded' "
+                                "ORDER BY created DESC, rowid DESC LIMIT 1").fetchone())
+    left = ((job or {}).get("result") or {}).get("untested") or []
+    return live(con, why={(u["model"], u["backend"], u["function"]): u["why"] for u in left})
 
 
-def recommended(con, view: dict) -> dict:
-    """{function: (backend, model)}: the newest review's pick per function, while the catalogue
-    lists that model for it (an unapplied proposal's new model is not marked). The by-purpose
-    table marks it; choosing it stays a person's act (hmkit blocks/llm.md)."""
-    job = newest(con)
-    listed = {(r["backend"], r["model"]): r["purposes"] for r in view["rows"]}
-    out = {}
-    for p, rec in ((job or {}).get("result") or {}).get("recommend", {}).items():
-        if not rec.get("tested") or not rec["pick"]:       # an opinion of an older review, or nothing passed
-            continue
-        key = (rec["pick"]["backend"], rec["pick"]["model"])
-        if p in listed.get(key, ()):
-            out[p] = key
-    return out
+def recommended(con) -> dict:
+    """{function: (backend, model)}: the pick per function. The by-purpose table marks it; choosing
+    it stays a person's act (hmkit blocks/llm.md)."""
+    return {p: (r["pick"]["backend"], r["pick"]["model"]) for p, r in live(con).items() if r["pick"]}
 
 
 def apply(con, actor: str, jid: str) -> int:
@@ -465,63 +463,8 @@ def discard(con, actor: str, jid: str) -> None:
     db.audit(con, actor, "models.review-discarded", jid)
 
 
-# --- the schedule -------------------------------------------------------------------------
-
-def slot_start(every: str, now: float) -> float:
-    """The start of the current period at 04:00 local: Monday (weekly), the 1st (monthly), the
-    1st of January, April, July or October (quarterly). Calendar slots, like space.slot_start."""
-    t = datetime.datetime.fromtimestamp(now)
-    day = t.date()
-    if every == "weekly":
-        day -= datetime.timedelta(days=day.weekday())
-    elif every == "quarterly":
-        day = day.replace(month=(day.month - 1) // 3 * 3 + 1, day=1)
-    else:
-        day = day.replace(day=1)
-    start = datetime.datetime.combine(day, datetime.time(HOUR))
-    if start > t:      # before 04:00 on the slot's day: the previous period
-        return slot_start(every, (start - datetime.timedelta(days=1)).timestamp())
-    return start.timestamp()
-
-
-def next_at(auto: str, every: str, now: float) -> float | None:
-    """When the scheduled review comes next; None when it is off."""
-    if auto != "on":
-        return None
-    # A little more than one period on, and back to the start of that one.
-    ahead = {"weekly": 7, "quarterly": 93}.get(every, 32)
-    return slot_start(every, slot_start(every, now) + ahead * 86400 + 7200)
-
-
-def due(auto: str, every: str, last: float | None, now: float) -> bool:
-    """`last` None means never armed: not due (the tick arms it)."""
-    return auto == "on" and last is not None and last < slot_start(every, now)
-
-
-def tick(now: float | None = None) -> None:
-    now = time.time() if now is None else now
-    try:
-        con = db.connect(create=False)
-    except sqlite3.OperationalError:
-        return
-    try:
-        auto, every = settings.get("ai.review_auto", con), settings.get("ai.review_every", con)
-        raw = _meta(con, LAST)
-        last = float(raw) if raw else None
-        if auto == "on" and last is None:
-            _put(con, LAST, str(now))
-        elif due(auto, every, last, now) and reviewer(con):
-            _put(con, LAST, str(now))       # before: a failure waits for the next slot
-            try:
-                jobs.enqueue(con, "modelreview", "catalogue", jobs.SCHEDULED, {})
-            except ValueError:
-                pass                        # one is already queued or running
-    finally:
-        con.close()
-
-
 def attention_items(con) -> list[dict]:
-    """A proposal waiting for Apply, and a scheduled review that failed (until a later one runs)."""
+    """A proposal waiting for Apply."""
     from . import attention
     out = []
     job = pending(con)
@@ -531,10 +474,4 @@ def attention_items(con) -> list[dict]:
                                    f"The catalogue review proposes {n} model changes.", "/_hmc/admin/tasks/modelreview",
                                    "Models", "Review waiting", "Apply or discard it on the review page.",
                                    [attention.fact("Reviewed by", job["result"].get("reviewer", ""))]))
-    last = jobs.view(con.execute("SELECT * FROM jobs WHERE kind='modelreview' ORDER BY created DESC, rowid DESC "
-                                 "LIMIT 1").fetchone())
-    if last and last["state"] == "failed" and last["actor"] == jobs.SCHEDULED:
-        out.append(attention._item(f"modelreview-failed:{last['id']}", "yellow",
-                                   "The scheduled catalogue review failed.", "/_hmc/admin/tasks/modelreview",
-                                   "Models", "Review failed", last["error"] or ""))
     return out

@@ -694,8 +694,8 @@ def title_say(p: str) -> str:
 
 
 def review_block(r: dict) -> str:
-    """Review the catalogue (docs/architecture.md): the button, the last run, a waiting
-    proposal, and the schedule as a checkbox and a dropdown."""
+    """Review the catalogue (docs/architecture.md): the button, the last run and a
+    waiting proposal."""
     last = r.get("last")
     # The status is written into the hint unescaped, as it always was: only the failure's own
     # reason is the job's text.
@@ -711,21 +711,11 @@ def review_block(r: dict) -> str:
         status = t("mdl.rv.last", date=time.strftime("%Y-%m-%d", time.localtime(last["created"])))
     else:
         status = t("mdl.rv.never")
-    if r["next"]:
-        status += " " + e(t("mdl.rv.next", at=_when(r["next"])))
     if r["pending"]:
         status += " " + th("mdl.rv.pending", n=r["pending"], link='<a href="/_hmc/admin/tasks/modelreview">',
                            end="</a>")
-    every = "".join(f'<option value="{v}"{" selected" if v == r["every"] else ""}>{e(t(f"set.opt.{v}"))}</option>'
-                    for v in ("weekly", "monthly", "quarterly"))
     return (f'<p><a class="btn" href="/_hmc/admin/tasks/modelreview">{e(t("mdl.rv.button"))}</a></p>'
-            f'<p class="hmc-hint">{th("mdl.rv.hint", who=e(r["reviewer"]))} {status}</p>'
-            '<form method="post" action="/_hmc/admin/models/review-schedule" class="hmc-form">'
-            f'<label class="hmc-check"><input type="checkbox" role="switch" name="auto" value="on"'
-            f'{" checked" if r["auto"] == "on" else ""}> {e(t("mdl.rv.schedule"))}</label>'
-            f'<div class="field"><label for="mr-every">{e(t("mdl.rv.every"))}</label><select id="mr-every" name="every">{every}</select>'
-            f'<p class="hmc-hint">{e(t("set.ai.review_every.hint"))}</p></div>'
-            f'<button class="btn-primary" type="submit">{e(t("mdl.rv.save"))}</button></form>')
+            f'<p class="hmc-hint">{th("mdl.rv.hint", who=e(r["reviewer"]))} {status}</p>')
 
 
 def _model_page(r: dict, cur: str, error: str, typed: dict) -> tuple[str, bool]:
@@ -3032,7 +3022,7 @@ def cloudflare_fold(state, zone: str, permissions, result=None) -> str:
 # The preset words of settings.CHOICES by their English (set.opt.*); a value only the request
 # knows (an app, a journal size, a currency) shows as it is.
 _OPT = {"Off": "off", "On": "on", "Not set": "unset", "Full": "full", "Light": "light", "External": "external",
-        "Daily": "daily", "Weekly": "weekly", "Monthly": "monthly", "Quarterly": "quarterly"}
+        "Daily": "daily", "Weekly": "weekly"}
 
 
 def setting_say(key: str, label: str, what: str) -> tuple[str, str]:

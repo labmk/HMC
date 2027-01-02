@@ -8,6 +8,7 @@ URL (`ai.model_feed`, by default that repo on GitHub, empty = off), once a day o
 A changed file (its sha256 differs from the last applied one):
  - adds a model the catalogue lacks, with the feed's functions and price;
  - updates a price whose `as_of` is newer than the row's, so a household's own later price stays;
+ - takes the results of the model test in `tests` (modeltest.take), which replace the cloud results held;
  - notes each `retires_on` through retire.note, as a pasted notice does, so Needs attention and
    the switch on the day run unchanged. A feed replacement is used only when the row has none:
    the person's choice wins.
@@ -22,7 +23,7 @@ import json
 import time
 import urllib.request
 
-from . import config, db, modelcat, modelreview, retire, settings
+from . import config, db, modelcat, modelreview, modeltest, retire, settings
 
 KEY = "ai.model_feed"
 STATE = "ai.model_feed_state"     # JSON: version, sha, fetched (epoch s), error, changed
@@ -150,8 +151,12 @@ def poll(con, now: float | None = None, force: bool = False, get=fetch) -> dict:
         raw = get(url)
         doc = parse(raw)
         sha = hashlib.sha256(raw).hexdigest()
-        if sha != s.get("sha"):
+        if sha != s.get("sha") or "tests" not in s:      # without "tests": applied by an HMC that did not read them
             lines = apply(con, doc)
+            if isinstance(doc.get("tests"), list):
+                s["tests"] = modeltest.take(con, doc["tests"])
+            else:
+                s.setdefault("tests", 0)
             s.update(sha=sha, version=str(doc.get("version", "")), changed=lines)
         s["error"] = ""
     except Exception as exc:      # an unreachable or malformed feed changes nothing

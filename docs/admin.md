@@ -200,11 +200,15 @@ An app that finds names in its items lists them under the app's name, **Persons*
 Under **Ladder**, a document is read on Basic first and read again on Advanced and Best only when the
 answer is not usable. Off ends the ladder there.
 
-**Review the catalogue** in the same place recommends a model per function. Every model that could serve it
-does the same invented jobs with known answers; the cheapest with at least 95% right and no unusable answer
-is recommended. **Stronger** appears when a tested model did better. One review spends at most $2 on tests,
-cheapest models first, and the next one continues. Results are kept for 90 days. A local model is tested
-once the function uses it or is local only. The review changes no choice.
+**Review the catalogue** in the same place recommends a model per function: the cheapest with at least 95%
+right on invented jobs with known answers and no unusable answer. **Stronger** appears when a tested model
+did better. OpenAI and Anthropic models are tested once for every HMC, and the results arrive with the
+**Model feed**, at no cost to the household. Only providers whose key is set are recommended. With the feed
+off, no cloud model gets a new result.
+
+The button asks the household's cloud model for changes to the catalogue and tests local models on this
+server, once a function uses them or is local only. A local result is kept for 90 days. Nothing changes
+until **Apply**, and the choice of a model stays with the administrator.
 
 ### Limit what it costs
 
