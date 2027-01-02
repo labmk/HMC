@@ -5,6 +5,7 @@ import pytest
 from app import db, mcp
 from test_ops import deployed, host, wait_idle  # noqa: F401
 from test_ops_api import H, live, make  # noqa: F401
+from test_person_api import _bearer
 
 URL = "/_hmc/mcp"
 
@@ -67,6 +68,20 @@ def test_read_tool_reaches_the_route(live, loop):
     res = rpc(live, tok, "tools/call", {"name": "list_apps", "arguments": {}}).json()["result"]
     assert not res["isError"] and '"hmdemo"' in res["content"][0]["text"]
     assert loop == [("GET", "/_hmc/api/ops/apps", {}, None)]
+
+
+READS = sorted(n for n, t in mcp.TOOLS.items() if t[1] == "GET" and t[3] != "readings")
+
+
+@pytest.mark.parametrize("name", READS)
+def test_every_read_tool_answers_a_token(live, loop, name):
+    """A route that takes only a signed-in person is a tool that always fails: a token gets the
+    status an admin gets, whatever the fake host can answer."""
+    tok = make("agent", "apps.read", "host.read", "audit.read")
+    args = {"app": "hmdemo", "op": "1", "product": "hmfin"}
+    res = rpc(live, tok, "tools/call", {"name": name, "arguments": {k: args[k] for k in mcp.TOOLS[name][5]}}).json()["result"]
+    method, path, _q, _b = loop[-1]
+    assert res["_meta"]["httpStatus"] == live.request(method, path, headers=H(_bearer(live))).status_code, res
 
 
 def test_action_is_audited_under_the_token(live, loop):

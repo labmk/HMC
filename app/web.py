@@ -1535,13 +1535,14 @@ def api_ops_one(app_: str, op: str, request: Request):
 # Secrets, deployment settings and logs take an admin's own Bearer, never an API token: they
 # change how an app runs or show what it logs, and a token (ChatOps holds one) is for updates.
 
-def _ops_person(request: Request, con, app_: str):
+def _ops_person(request: Request, con, app_: str, token: bool = False):
     """(handle, None) for an admin person and an app HMC deployed, else (None, the reply).
-    No agent call: the manifest in app_ops is what says HMC runs it."""
+    No agent call: the manifest in app_ops is what says HMC runs it. `token` lets a token with
+    apps.read in too: for a read that is also an MCP tool."""
     row, early = _ops_api(request, con, "apps.read")
     if early:
         return None, early
-    if row["actor"].startswith("token:") or not registry.APP_NAME.match(app_) or app_ == "hmc" \
+    if (row["actor"].startswith("token:") and not token) or not registry.APP_NAME.match(app_) or app_ == "hmc" \
             or not ops.settings(con, app_)["manifest"]:
         return None, _not_found()
     return row["actor"], None
@@ -2128,7 +2129,7 @@ async def api_ops_metrics(app_: str, request: Request):
     (appcontrol.DEADLINE), in a thread."""
     con = _con()
     try:
-        who, early = _hmc_person(request, con) if app_ == "hmc" else _ops_person(request, con, app_)
+        who, early = _hmc_person(request, con) if app_ == "hmc" else _ops_person(request, con, app_, token=True)
         if early:
             return early
     finally:
