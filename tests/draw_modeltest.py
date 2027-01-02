@@ -1,10 +1,15 @@
 """Draws the pictures of the model test (app/modelexam/*.png). Run by hand with Pillow installed after a
 change here: `python3 tests/draw_modeltest.py FONT.ttf`. Every name and figure is invented. The
-answers live in app/modeltest.py: change both together."""
+answers live in app/modeltest.py: change both together. The two finance pages take their rows from
+app/financeexam.py, which holds their answers too."""
 import pathlib
+import random
 import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from app import financeexam as fin  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "app/modelexam"
 
@@ -31,9 +36,49 @@ def paper(size, lines, font, step, ink, back, turn, blur, name):
     im.filter(ImageFilter.GaussianBlur(blur)).convert("P", palette=Image.ADAPTIVE, colors=32).save(OUT / name, optimize=True)
 
 
+def scan(size, head, cols, rows, foot, font, step, turn, name):
+    """A scanned page: cols [(x, title, right-aligned)], a rule under the head, grey paper, grain from the scanner."""
+    im = Image.new("L", size, 232)
+    d = ImageDraw.Draw(im)
+    y = 60
+    for line in head:
+        d.text((60, y), line, font=font, fill=70)
+        y += step
+    y += step // 2
+    for row in [[c[1] for c in cols], *rows]:
+        for (x, _, right), cell in zip(cols, row):
+            d.text((x, y), cell, font=font, fill=70, anchor="ra" if right else "la")
+        y += step
+        if row == [c[1] for c in cols]:
+            d.line((60, y - 4, size[0] - 60, y - 4), fill=110, width=2)
+            y += 8
+    for line in foot:
+        d.text((60, y + step // 2), line, font=font, fill=70)
+        y += step
+    grain = random.Random(3)
+    px = im.load()
+    for _ in range(size[0] * size[1] // 90):
+        x, yy = grain.randrange(size[0]), grain.randrange(size[1])
+        px[x, yy] = max(0, min(255, px[x, yy] + grain.randint(-50, 20)))
+    im = im.rotate(turn, expand=True, fillcolor=120, resample=Image.BICUBIC).filter(ImageFilter.GaussianBlur(0.8))
+    im.quantize(12).save(OUT / name, optimize=True)
+
+
+def finance(font):
+    lines, _ = fin.scan_lines()
+    scan((1240, 1180), ["Birkenhof Bank   Kontoauszug Nr. 5/2031   Blatt 1 von 1", "Kontonummer 2209 016 045   EUR   01.05.2031 bis 31.05.2031"],
+         [(60, "Buchung", False), (220, "Valuta", False), (380, "Vorgang", False), (960, "Soll", True), (1170, "Haben", True)],
+         lines, [], font, 40, 0.9, "statement.png")
+    rows = [(i, n, fin._de(u, 3), fin._de(p), fin._de(v)) for i, n, u, p, v in fin.DEPOT_SCAN]
+    scan((1420, 620), ["Birkenhof Bank   Depotauszug per 30.06.2031", "Depot 3180 077 123"],
+         [(60, "ISIN", False), (280, "Wertpapier", False), (890, "Stück", True), (1100, "Kurs EUR", True), (1350, "Kurswert EUR", True)],
+         rows, [f"Depotwert gesamt EUR {fin._de(sum(x[4] for x in fin.DEPOT_SCAN))}"], font, 44, -0.7, "depot.png")
+
+
 def main(path):
     font = lambda n: ImageFont.truetype(path, n)
     OUT.mkdir(exist_ok=True)
+    finance(font(24))
     paper((680, 700), RECEIPT, font(28), 36, (110, 108, 104), (226, 222, 212), 4, 1.1, "receipt.png")
     paper((980, 420), LETTER, font(28), 42, (120, 120, 126), (214, 214, 210), -3, 1.3, "letter.png")
     im = Image.new("RGB", (880, 380), "white")

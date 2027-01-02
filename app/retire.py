@@ -171,14 +171,15 @@ def switch(con, today: datetime.date | None = None) -> list[str]:
         if household:
             values = {p: models.check(p, m["backend"], m["replacement"], r["value"].get("endpoint") or "",
                                       r["local_only"], con) for p, r in household.items()}
-            models.save(con, ACTOR, values, {p: r["local_only"] for p, r in household.items()})
+            models.save(con, ACTOR, values, {p: r["local_only"] for p, r in household.items()},
+                        {p for p, r in household.items() if r["auto"]})
             moved += [f"household: {p} {m['model']} -> {m['replacement']}" for p in household]
         for (app, p), o in own.items():
             v = o["value"] or {}
             if (v.get("backend"), v.get("model")) != key:
                 continue
             value = models.check(p, m["backend"], m["replacement"], v.get("endpoint") or "", o["local_only"], con)
-            models.set_override(con, ACTOR, app, p, value, o["local_only"])
+            models.set_override(con, ACTOR, app, p, value, o["local_only"], o["auto"])
             moved.append(f"{app}: {p} {m['model']} -> {m['replacement']}")
     for line in moved:
         db.audit(con, ACTOR, "models.shutdown-switch", line.split(":")[0], line)

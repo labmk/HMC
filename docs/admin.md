@@ -195,7 +195,17 @@ An app that finds names in its items lists them under the app's name, **Persons*
 
 1. For a provider's models, enter its key under **Settings › AI tokens**. OpenAI, Anthropic and Google work.
    For models on your own machine, install **Ollama** from the App Store.
-2. Open **Settings › Models** and choose a model for each purpose, or choose a tier for all.
+2. Open **Settings › Models** and choose **Automatic** or a model for each purpose, or choose a tier for all.
+
+**Automatic** keeps a purpose on the cheapest model that passed the test, from the providers whose key is
+set. It changes the model by itself when a test result, a price or a key changes, and leaves a model before
+its provider ends it. With **Local only** it takes only models on this server. The name under the choice is
+the model in use.
+
+- The test has two kinds. An app that reads bank, card and depot statements gets the model that passed on
+  those; every other app the one that passed on letters, invoices and the like.
+- A tier puts the purposes it gives to a provider on Automatic. A model picked by hand stays until
+  Automatic is chosen. One app can have its own choice, Automatic included.
 
 Under **Ladder**, a document is read on Basic first and read again on Advanced and Best only when the
 answer is not usable. Off ends the ladder there.
@@ -208,7 +218,7 @@ off, no cloud model gets a new result.
 
 The button asks the household's cloud model for changes to the catalogue and tests local models on this
 server, once a function uses them or is local only. A local result is kept for 90 days. Nothing changes
-until **Apply**, and the choice of a model stays with the administrator.
+until **Apply**. A purpose on Automatic follows the results; any other choice stays with the administrator.
 
 ### Limit what it costs
 

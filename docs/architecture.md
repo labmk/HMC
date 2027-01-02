@@ -107,7 +107,9 @@ calls or expose setting values. See [settings menu development](development.md#s
 ### Model gateway
 
 HMC owns provider credentials and sends requests on behalf of apps. An app names a
-purpose such as text extraction. HMC selects the configured model and can move up
+purpose such as text extraction, and may declare which papers it reads (`ai.reads`).
+HMC selects the configured model, or on Automatic the cheapest one that passed the model
+test for those papers, and can move up
 that purpose's ladder when an answer is unusable or the provider fails. It records
 model usage and estimated cost without storing prompt and output text. Local
 inference uses a bounded queue per engine address. See [model request handling](development.md#model-requests)

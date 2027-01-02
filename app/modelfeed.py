@@ -13,7 +13,8 @@ A changed file (its sha256 differs from the last applied one):
    the switch on the day run unchanged. A feed replacement is used only when the row has none:
    the person's choice wins.
 It never removes a model, revives one the household removed, or clears a date: a model missing from
-the feed, or with `retires_on` null, says nothing. Nothing is switched by the feed alone.
+the feed, or with `retires_on` null, says nothing. Only a
+function on Automatic follows the results (models.settle); every other choice stays.
 A failed fetch is shown on the Models page, not alerted.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import json
 import time
 import urllib.request
 
-from . import config, db, modelcat, modelreview, modeltest, retire, settings
+from . import config, db, modelcat, models, modelreview, modeltest, retire, settings
 
 KEY = "ai.model_feed"
 STATE = "ai.model_feed_state"     # JSON: version, sha, fetched (epoch s), error, changed
@@ -151,13 +152,14 @@ def poll(con, now: float | None = None, force: bool = False, get=fetch) -> dict:
         raw = get(url)
         doc = parse(raw)
         sha = hashlib.sha256(raw).hexdigest()
-        if sha != s.get("sha") or "tests" not in s:      # without "tests": applied by an HMC that did not read them
+        known = sorted(modeltest.EXAM)
+        if sha != s.get("sha") or s.get("known") != known:      # applied by an HMC that did not know a test in it
             lines = apply(con, doc)
             if isinstance(doc.get("tests"), list):
                 s["tests"] = modeltest.take(con, doc["tests"])
             else:
                 s.setdefault("tests", 0)
-            s.update(sha=sha, version=str(doc.get("version", "")), changed=lines)
+            s.update(sha=sha, known=known, version=str(doc.get("version", "")), changed=lines)
         s["error"] = ""
     except Exception as exc:      # an unreachable or malformed feed changes nothing
         s["error"] = str(exc) or type(exc).__name__
@@ -166,7 +168,8 @@ def poll(con, now: float | None = None, force: bool = False, get=fetch) -> dict:
 
 
 def tick(force: bool = False) -> None:
-    """The daily poll on the tick loop; force=True is Save and fetch (its own connection: it runs
+    """The daily poll on the tick loop, then the rows on Automatic (models.settle), which a new result, key
+    or app may move; force=True is Save and fetch (its own connection: it runs
     in a worker thread)."""
     try:
         con = db.connect(create=False)
@@ -174,5 +177,6 @@ def tick(force: bool = False) -> None:
         return
     try:
         poll(con, force=force)
+        models.settle(con)
     finally:
         con.close()

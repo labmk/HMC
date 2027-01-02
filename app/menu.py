@@ -167,12 +167,13 @@ def models_apps(con) -> list:
         w = p.replace(".", "-")
         cands = sorted((r for r in rows if p in r["purposes"]), key=lambda r: r["rank"][p])
         ids = [modelcat.model_id(r["backend"], r["model"]) for r in cands]
-        labels = {"default": "Household default", "off": "Off",
+        auto = ["auto"] if p in models.ANSWERED else []
+        labels = {"default": "Household default", "off": "Off", **{a: "Automatic" for a in auto},
                   **{i: f'{r["model"]} ({r["backend"]})' for i, r in zip(ids, cands)}}
         out.append({"id": f"settings/models/apps/{w}", "title": T(pages.MODEL_TITLES[p]), "kind": "resource",
                     "list": f"models/choices/{w}",
                     "actions": [{"id": "set", "label": T("Choose"), "method": "PUT", "path": f"models/choices/{w}/{{id}}",
-                                 "form": [_f("choice", "enum", "Model", choices=["default", *ids, "off"], choices_labels=labels),
+                                 "form": [_f("choice", "enum", "Model", choices=["default", *auto, *ids, "off"], choices_labels=labels),
                                           _f("local_only", "bool", "Local only", help="This app refuses a cloud model")]}]})
     return out
 

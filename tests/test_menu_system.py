@@ -130,7 +130,7 @@ def test_models_config_all_or_nothing(admin):
     con = db.connect()
     try:
         assert models.current(con)["ocr"] == {"value": {"backend": "openai", "model": "gpt-4.1-mini", "endpoint": None},
-                                              "local_only": False}
+                                              "local_only": False, "auto": False, "apps": {}}
     finally:
         con.close()
     assert admin.put(API + "models/config", json={"nope": {"value": 1}}).status_code == 400

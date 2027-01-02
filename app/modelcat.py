@@ -328,6 +328,8 @@ def users(con, backend: str, model: str) -> list[str]:
         v = o["value"] or {}
         if (v.get("backend"), v.get("model")) == (backend, model):
             out.append(f"{a}: {p}")
+    for p, row in models.current(con).items():
+        out += [f"{a}: {p}" for a, v in sorted(row["apps"].items()) if (v["backend"], v["model"]) == (backend, model)]
     return out
 
 
