@@ -63,7 +63,8 @@ applies. A starter file's `{origin}` is filled with HMC's own address.
 ## Adding an MCP tool
 
 One row in `mcp.TOOLS` naming an existing ops route and its scope, and a test in
-`tests/test_mcp.py`. A new route first; no logic in the MCP layer.
+`tests/test_mcp.py`. A new route first; no logic in the MCP layer. The route must accept a token:
+`test_every_read_tool_answers_a_token` calls each read tool with one.
 
 ## Sizing rows
 

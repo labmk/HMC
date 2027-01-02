@@ -2,6 +2,10 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## App metrics over MCP (5.06.1)
+
+- The MCP tool `app_metrics` answers. Its route refused every API token, so the tool always said "not found".
+
 ## Automatic models (5.06.0)
 
 - **Automatic** is a new choice per purpose and per app: the cheapest tested model from the providers whose key is set.
