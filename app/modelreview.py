@@ -173,8 +173,8 @@ def in_use(con) -> set[tuple[str, str, str]]:
         v = row["value"] or {}
         if v.get("model"):
             out.add((v["model"], v["backend"], p))
-    for (_, p), o in models.overrides(con).items():
-        v = o["value"] or {}
+    for p, v in [(p, o["value"] or {}) for (_, p), o in models.overrides(con).items()] + [
+            (p, v) for p, row in models.current(con).items() for v in row["apps"].values()]:
         if v.get("model"):
             out.add((v["model"], v["backend"], p))
     return out
@@ -221,42 +221,48 @@ def _newer(model: str, backend: str, rows) -> list[str]:
 
 
 def candidates(after: dict, listed: dict, have: list[str] | None, price: dict, lo: dict, used: set,
-               ending: set, passed: set) -> tuple[list[dict], dict]:
+               ending: set, passed: set, kinds=()) -> tuple[list[dict], dict]:
     """([{model, backend, function, price}] that could serve each function, {(model, backend, function):
     why a local one is not tested}). after: {(model, backend): functions}; listed: {provider: the ids to
     choose from, or None}; used: `in_use`; ending: `retiring`; passed: {(model, backend, function)} that
-    passed the test. A model no key reaches, or not pulled, is not a choice and is not mentioned."""
+    passed the test; kinds: what apps read besides documents, each with the functions tested for it. A model no key reaches, or not pulled, is not a choice and is not mentioned."""
     out, why = [], {}
+    tested = [(f, p) for f in modeltest.EXAM for p, kind in [modeltest.split(f)] if kind == modeltest.DOCUMENTS or kind in kinds]
     for (m, b), fns in after.items():
-        for p in (p for p in REVIEWED if p in fns):
-            w, k = {"model": m, "backend": b, "function": p, "price": None}, (m, b, p)
+        for f, p in tested:
+            if p not in fns:
+                continue
+            w, k = {"model": m, "backend": b, "function": f, "price": None}, (m, b, f)
             if b == "ollama":
                 if have and _held(m, have):
                     out.append(w)
-                    if not lo.get(p) and k not in used:
+                    if not lo.get(p) and (m, b, p) not in used:
                         why[k] = "runs on this server: tested when the function uses it or is local only"
                 continue
             if lo.get(p) or m not in (listed.get(b) or ()) or (m, b) in ending:
                 continue
             mine = price.get((m, b))
-            rows = [r for r in after if (*r, p) in passed and r not in ending and r[0] in (listed.get(b) or ())]
+            rows = [r for r in after if (*r, f) in passed and r not in ending and r[0] in (listed.get(b) or ())]
             if any(not (mine and (n := price.get((x, b))) and (n[0] > mine[0] or n[1] > mine[1])) for x in _newer(m, b, rows)):
                 continue
             out.append({**w, "price": mine})
     return out, why
 
 
-def live(con, have: list[str] | None = None, why: dict | None = None) -> dict:
+def live(con, have: list[str] | None = None, why: dict | None = None, lo: dict | None = None) -> dict:
     """{function: {pick, stronger, tested, untested}} (modeltest.recommend) from what is known now, without
     a call: the catalogue, the providers whose key is held, the feed's results and this server's own.
-    have: the local models pulled; left out, the ones in use or tested. why: the reasons of a run."""
+    have: the local models pulled; left out, the ones in use or tested. why: the reasons of a run. lo:
+    {function: local only}, the household's when left out. A function's test for what an app reads besides
+    documents has its own row (`text.extract@finance`) while such an app is installed."""
     cat, used, got, price = catalogue(con), in_use(con), modeltest.results(con), prices(con)
     if have is None:
         have = sorted({k[0] for k in (*used, *got) if k[1] == "ollama"})
     rows = models.current(con)
     listed = {b: [m for m, x in cat if x == b] if house.key(con, b) else None for b in LISTS}
     passed = {k for k, r in got.items() if modeltest.passed(r)}
-    wanted, left = candidates(cat, listed, have, price, {p: rows[p]["local_only"] for p in REVIEWED}, used, retiring(con), passed)
+    wanted, left = candidates(cat, listed, have, price, lo or {p: rows[p]["local_only"] for p in REVIEWED}, used, retiring(con), passed,
+                              set(models.reads(con).values()))
     left = {**left, **(why or {})}
     for w in wanted:
         k = (w["model"], w["backend"], w["function"])
@@ -376,7 +382,7 @@ def run(ctx):
     used = in_use(con)
     out = check(answer, cat, have, openai_ids, used, bare=unpriced(con), gone=removed(con), anthropic_ids=anthropic_ids)
     after = {**cat, **{(c["model"], c["backend"]): c["purposes"] for c in out["changes"]}}
-    wanted, why = candidates(after, {}, have, {}, lo, used, set(), set())       # no provider: the local models
+    wanted, why = candidates(after, {}, have, {}, lo, used, set(), set(), set(models.reads(con).values()))       # no provider: the local models
     left = modeltest.run(ctx, [w for w in wanted if (w["model"], w["backend"], w["function"]) not in why],
                          settings.get("ai.ollama", con), 3, 4)
     ctx.progress("Proposed", 4, 4)
@@ -419,10 +425,10 @@ def recommendation(con) -> dict:
     return live(con, why={(u["model"], u["backend"], u["function"]): u["why"] for u in left})
 
 
-def recommended(con) -> dict:
-    """{function: (backend, model)}: the pick per function. The by-purpose table marks it; choosing
-    it stays a person's act (hmkit blocks/llm.md)."""
-    return {p: (r["pick"]["backend"], r["pick"]["model"]) for p, r in live(con).items() if r["pick"]}
+def recommended(con, lo: dict | None = None) -> dict:
+    """{function: (backend, model)}: the pick per function. The by-purpose table marks it; a function on
+    Automatic takes it (models.settle), and no other changes."""
+    return {p: (r["pick"]["backend"], r["pick"]["model"]) for p, r in live(con, lo=lo).items() if r["pick"]}
 
 
 def apply(con, actor: str, jid: str) -> int:

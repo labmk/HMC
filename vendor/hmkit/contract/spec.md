@@ -1,6 +1,6 @@
 # hm-app contract v2 — the text spec
 
-The contract between a product and its governor, HMC. Language-neutral on purpose: hmobile's Swift
+The contract between a product and its governor, HMC. Language-neutral: hmobile's Swift
 SDK is built from this file, not from the Python, so this file is the record and the tools follow
 it. Design and reasons: `blocks/governance.md` and `HMC/docs/solution.md` §4-§7.
 
@@ -18,6 +18,17 @@ Tools: `tools/contract-check`, `tools/mount-check`, `tools/mock-hmc` (reference 
 `tools/sdk-cases` (checks the cases and runs them through a reference client, §14).
 
 ## 0. Versioning, and pinning (2.0)
+
+**2.37** adds **`ai.reads`** (§10 *What the app reads*): `documents` or `finance`, the kind of paper the
+app's AI calls read. HMC may choose the household's model automatically, by a test of that kind. For: a
+model that reads letters well can lose lines of a long bank statement. Additive: an app without the key
+reads documents; an HMC on 2.36 ignores it.
+
+**2.36** adds **`labels`**, **`helps`** and **`choices_texts`** to an action form's input (§13),
+in the views document only. The client shows the household language, then English, then the
+plain string or enum value when the map entry is absent. For: a German household reads the
+form fields in German as well as its title. Additive: an older client ignores the keys and
+continues to show the plain labels.
 
 **2.35** adds **push** (§4 *Push*): a signed-in phone registers its push token, and HMC sends it each
 new Attention item. For: an item raised while the app was closed was seen only in the household's chat
@@ -549,7 +560,7 @@ payload, and an app without `storage` is still valid; HMC deploys only apps that
 snapshot and then zerobyte (§8).
 
 **1.4** defines the `hm.deploy` image label (§9): the app's half of a deploy manifest, so HMC can
-deploy one of our apps on a host that has no hm repo. Additive: it is a property of the image, not
+deploy an app on a host that has no hm repo. Additive: it is a property of the image, not
 of the served document; an image without it is still a valid app, HMC only cannot offer it on its
 first-setup apps page.
 
@@ -1816,7 +1827,7 @@ product (`apps/store/<product>`, loading `menu/catalogue/<product>`). A product'
 no `why`), `install` (form, `POST ops/catalogue/<product>/install`): an `enum` per app keyed by
 the app's name, `choices` its Version `tags`, `default` the newest, and `restore` (`bool`) when
 an opened copy holds its data. A product's nodes load one at a time because listing versions
-asks its registry. There is no uninstall node here, deliberately: uninstall is an app's
+asks its registry. There is no uninstall node here: uninstall is an app's
 Redeploy.
 
 | Call | Request | Response |
@@ -1895,12 +1906,12 @@ gets 404, as App operations): they change the host, not an app's data.
 | `PUT models/tier` | `{tier, ollama}`, `tier` one of `full`, `light`, `external`, `off`; `ollama` a URL or empty (a local tier then takes the Ollama HMC deploys) | **200** `{values, warning}`: every purpose rewritten for the tier and handed to the apps that declare it, the tier's models pulled; **400** |
 | `GET models/engine` | | **200** `{values: {state, model, missing}}` as text: the local engine's pull, and the tier's models Ollama lacks |
 | `POST models/pull` | `{}` | **200** `{started: true}`; **400** not a local tier, or a pull is running |
-| `GET models/schema` | | **200** `hm-settings/1`: per purpose (§10) `<word>` (`text-extract`) of type `purpose`, `ref` `ai/<purpose>`, and `<word>-local` (`bool`, local only) |
+| `GET models/schema` | | **200** `hm-settings/1`: per purpose (§10) `<word>` (`text-extract`) of type `purpose`, `ref` `ai/<purpose>`, `<word>-local` (`bool`, local only) and, where HMC can choose, `<word>-auto` (`bool`, 2.37): HMC keeps the value at the cheapest model that passed. Writing `<word>` without `<word>-auto` is a person's choice and turns it off |
 | `GET`/`PUT models/config` | §6 | **200** `{values}`; **400** all or nothing: a cloud backend on a local-only purpose, a model name, an Ollama row without an endpoint. Saved rows are handed to the apps that declare them |
 | `GET models/catalogue` | | **200** `{items}` (1.45): per model `id` `<backend>:<model>` (a character outside `[A-Za-z0-9._:-]` as `~`; stable, matched not decoded), `title` the model, `facts` `backend`, `privacy`, `local`, `key`, `currency`, `price`, `price_as_of`, `speed`, `power` (with its source), `functions`, and per function `capability_<word>` (`<value> <metric>, <date>` or `unmeasured`) and `cost_<word>` (per 1000 jobs, its currency named). Nothing measured reads `unmeasured`, never 0 |
 | `PUT models/catalogue/<id>/price` | `{price_in, price_out, as_of}`, per 1M tokens in the household currency, `as_of` empty for today | **200** `{done, changed}`; **400** a local model, a half or unreadable price, nothing stored; **404** an id not in the catalogue |
-| `GET menu/models/apps` | | **200** `{children}`; the `set` form's `choice` is an `enum` of `default`, the catalogue's ids for that function (best measured first) and `off` |
-| `GET models/choices/<word>` | | **200** `{items}`: per app declaring the function, `facts` `choice` (`own` or `household default`), `model`, `model_id`, `local_only`, `local_only_from`, `cloud`, `privacy`, `cost`, `handed_over` |
+| `GET menu/models/apps` | | **200** `{children}`; the `set` form's `choice` is an `enum` of `default`, `auto` for a purpose HMC can choose for (2.37), the catalogue's ids for that function (best measured first) and `off` |
+| `GET models/choices/<word>` | | **200** `{items}`: per app declaring the function, `facts` `choice` (`own`, `automatic` (2.37) or `household default`), `model`, `model_id`, `local_only`, `local_only_from`, `cloud`, `privacy`, `cost`, `handed_over` |
 | `PUT models/choices/<word>/<app>` | `{choice, local_only}` | **200** `{done, changed, pushed, facts}`: the app's own model, stored for that app alone and read by it from App state, or back to the household default; **400** a cloud model while local only, a model not listed for the function, a provider without a key: nothing stored or sent; **404** an app not declaring it |
 | `POST tasks/benchmark` | `{}` | **202** `{job}`; **400** while one is queued or running (one at a time). A client re-reads `settings/models/measurement` for progress; `poll` is not used, because it names an app operation and this is an HMC job |
 | `GET models/measurement` | | **200** `{values: {state, progress, finished, result}}`: the newest measurement; `progress` `<phase> (<n> of <total>)`; `result` per model its figures or `unmeasured, <why>` |
@@ -2244,7 +2255,7 @@ app the person may open and their level in it. **HMC edits** a person's access, 
 what the token says on every request and keeps no account table, no copy of the level and no local
 login. HMC is never on the request path.
 
-- **A stranger gets 401, a person with no entry for the app 403.** No entry means no grant, so no
+- **An external user gets 401, a person with no entry for the app 403.** No entry means no grant, so no
   app: the app never creates an account for a valid token.
 - **Admin or member** is the `apps` level: `admin` may use the app's administrative routes
   (`admin.backup` also takes the governor's token, §8; `admin.reset` does not, §15), `user` the
@@ -2338,7 +2349,7 @@ refuses an unauthenticated `admin.backup`, and with `--token` validates the `GET
 
 ## 9. The deploy label, `hm.deploy` (1.4)
 
-HMC's first setup offers our own apps on a new host. That host has no hm repository, so the
+HMC's first setup offers the HM apps on a new host. That host has no hm repository, so the
 **image** must say how it is run. Each app keeps **`hm-deploy.json`** at its repo root; the build
 puts it, on one line, in the OCI label **`hm.deploy`**, and CI runs `tools/deploy-check` on the file
 before building. HMC pulls the chosen tag into the apps user's store, reads the label with
@@ -2615,6 +2626,20 @@ calls this route.
   **503** `busy` as for `run` (2.31).
   **401** and **415** as for `run`.
 - Every call is one row on the meter, rung `basic`, never the texts or the vectors.
+
+### What the app reads, `ai.reads` (2.37)
+
+    "ai": {"purposes": ["text.extract", "vision.extract"], "gateway": true, "reads": "finance"}
+
+- `reads` is one word: `documents` (letters, invoices, contracts, receipts, tickets), the default, or
+  `finance` (bank, card and depot statements, whose rows add up to printed totals).
+- HMC tests models per kind, on invented papers. Where the household leaves a purpose on **Automatic**,
+  HMC hands the app the cheapest model that passed the test of the kind it declares. A purpose with no
+  test for that kind uses the one for documents.
+- The purpose's value the app reads stays a concrete `{backend, model, endpoint}`, never the word automatic.
+  It can change without a person's act, as any household value can.
+- It is a hint for the choice of a model and nothing else: the app still checks each answer and asks for
+  `"rung": "next"` when one fails. An HMC that does not know the word takes `documents`.
 
 ## 11. Routing: `ingest`, `resolve`, `search`, `events`, `classify` (1.8), `file` (1.63), `people` (2.8)
 
@@ -3173,7 +3198,7 @@ UTF-8 JSON, at most 64 KiB, served by the source's `file` and copied as any rout
 
 ### Checking it
 
-`contract-check` probes every declared routing route: each refuses a stranger with 401; with
+`contract-check` probes every declared routing route: each refuses an external user with 401; with
 `--token` (a person's token) `search` answers a schema-valid body and refuses an empty `q`,
 `resolve` answers 404 for a uri that does not exist and 200 for each row `search` returned,
 `ingest` refuses a JSON body with 415, and `events`, `classify`, `file` and `people` refuse the person with 403.
@@ -3237,7 +3262,7 @@ which is the gate working.
 
 What an app's content looks like to a generic client, so a native client draws a list,
 a detail and an edit form of any app without code for that app. Declared as a rel path,
-`"views": "api/v1/views"`; `GET` it with the person's `hm-access/1` token (401 to a stranger).
+`"views": "api/v1/views"`; `GET` it with the person's `hm-access/1` token (401 to an external user).
 The answer is **`hm-views/1`** (`contract/hm-views.schema.json`), the same for every person:
 
 ```json
@@ -3450,6 +3475,13 @@ The answer is **`hm-views/1`** (`contract/hm-views.schema.json`), the same for e
   `{error, stage}`, `stage` the refused stage's id. Every refusal writes nothing and leaves every named stage unattached, so the
   draft and its files stay with the client. A success attaches all of them in the same write
   as the action; the item then lists them as `file` fields and §16 Resources.
+  **An input may name itself in every language** (2.36). For example,
+  `"labels": {"en": "Name", "de": "Name", "ru": "Имя"}`, and `helps` in the same shape.
+  The plain `label` stays required and `help` stays optional. If a map is present,
+  its `en` must equal the corresponding plain string. An enum may also declare
+  `choices_texts`, a map from values in `choices` to localized texts, each with `en`.
+  Untranslated choices display their value. The same document can be cached across
+  language changes. The action still sends the original field keys and enum values.
   **An action of another method without a form** runs when the person picks it,
   with `{}` as its body (and `ids` for a `many` one): no sheet, since a form with no fields
   has nothing to save. For: an empty sheet whose Save never enables is a dead end. The client prefills a form key from the item field of the same key.

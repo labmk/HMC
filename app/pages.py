@@ -690,7 +690,8 @@ def cat_say(word: str) -> str:
 def title_say(p: str) -> str:
     """MODEL_TITLES[p] in the request's language; MODEL_TITLES keeps its English for the menu,
     the review page and the apps' handover."""
-    return t(f"mdl.fn.{p}") if p in MODEL_TITLES else p
+    p, _, kind = p.partition("@")            # a key of the model test, as text.extract@finance
+    return (t(f"mdl.fn.{p}") if p in MODEL_TITLES else p) + (", " + t(f"mdl.kind.{kind}") if kind else "")
 
 
 def review_block(r: dict) -> str:
@@ -934,8 +935,7 @@ def catalogue_fold(view: dict, rows: dict, decl: dict, own: dict, error: str = "
     users: dict[tuple, list[str]] = {}
     for p in models.PURPOSES:
         for a in decl.get(p) or []:
-            o = own.get((a, p))
-            v = o["value"] if o else rows[p]["value"]
+            v = models.given(rows, own, a, p)
             if v and v["backend"] != "none":
                 users.setdefault((v["backend"], v["model"]), []).append(f"{a}: {_short(p)}")
     defaults: dict[tuple, list[str]] = {}
@@ -1038,7 +1038,8 @@ def _short(p: str) -> str:
 
 
 def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unlinked: dict,
-                 error: str = "", typed: dict | None = None, recommend: dict | None = None) -> str:
+                 error: str = "", typed: dict | None = None, recommend: dict | None = None,
+                 reads: dict | None = None) -> str:
     """By purpose = Overview: apps and functions (docs/architecture.md 2). The household row
     and one per app, each a group of cells, one per function; a cell is the model that row gets, a dropdown of
     the catalogue's models for that function (best measured first), with Local only and what 1000
@@ -1046,9 +1047,11 @@ def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unl
     cells wrap to the window: a table of eight functions scrolled sideways or cut the model names.
     rows: models.current(); decl: models.declared(); own: models.overrides(); custom: models.custom();
     unlinked: models.unlinked(); typed: a refused form, with its error;
-    recommend: {purpose: (backend, model)} marked "Recommended" (docs/architecture.md 3)."""
-    from . import models, modelcat
-    typed, recommend = typed or {}, recommend or {}
+    recommend: {function of the test: (backend, model)} marked "Recommended" (docs/architecture.md 3);
+    reads: models.reads(), which test an app's recommendation comes from."""
+    from . import models, modelcat, modeltest
+    typed, recommend, reads = typed or {}, recommend or {}, reads or {}
+    best = lambda app, p: recommend.get(modeltest.named(p, reads.get(app, modeltest.DOCUMENTS))) or recommend.get(p)
     cur = view["currency"]
     by_key = {(r["backend"], r["model"]): r for r in view["rows"]}
     cands = {p: sorted((r for r in view["rows"] if p in r["purposes"]), key=lambda r: r["rank"][p])
@@ -1061,10 +1064,12 @@ def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unl
         r = by_key.get((v["backend"], v["model"]))
         return cat_say(modelcat.overview_cost(r, p, cur)) if r else t("mdl.not_listed")
 
-    def options(p: str, pick: str, lo: bool, first: str) -> str:
+    def options(row: str, p: str, pick: str, lo: bool, first: str) -> str:
         listed = [(f'{r["backend"]}|{r["model"]}', f'{r["model"]} ({r["backend"]}{", " + cat_say(r["key"]) if r["key"] else ""})'
-                   + (t("mdl.rec_suffix") if recommend.get(p) == (r["backend"], r["model"]) else ""), r["cloud"])
+                   + (t("mdl.rec_suffix") if best(row, p) == (r["backend"], r["model"]) else ""), r["cloud"])
                   for r in cands[p]]
+        if p in models.ANSWERED:
+            listed.insert(0, ("auto|", t("mdl.auto"), False))
         if pick and pick != "none|" and pick not in {k for k, _, _ in listed}:   # set by hand or an older catalogue
             b_, _, m_ = pick.partition("|")
             listed.insert(0, (pick, t("mdl.not_listed_pick", model=m_, backend=b_), b_ in models.CLOUD))
@@ -1075,19 +1080,23 @@ def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unl
     def cell(row: str, p: str, pick: str, lo: bool, first: str, used: dict | None, marks: str) -> str:
         scope = f"{row}:" if row else ""
         pid = f'mg-{"app-" + re.sub(r"[^A-Za-z0-9]+", "-", row) if row else "household"}-{p.replace(".", "-")}'
-        rec = recommend.get(p)
-        on = bool(rec and used and (used["backend"], used["model"]) == rec)
+        rec = best(row, p)
+        on = bool(pick != "auto|" and rec and used and (used["backend"], used["model"]) == rec)
         chip = f' <span class="chip" data-tone="good">{e(t("mdl.recommended"))}</span>' if on else ""
-        if rec and not on and not row:     # where the household would choose it
+        if rec and not on and not row and pick != "auto|":     # where the household would choose it
             chip = f' <span class="hmc-muted">{th("mdl.recommended_is", model=e(rec[1]))}</span>'
         cloud = f' <span class="chip" data-tone="wait">{e(t("mdl.cloud"))}</span>' if used and used["backend"] in models.CLOUD else ""
         c = cost(used, p)
         return (f'<div class="hmc-mg__cell" data-lo-scope><label for="{pid}">{e(_short(p))}</label><select id="{pid}" name="{e(scope + p)}:choice">'
-                f'{options(p, pick, lo, first)}</select>'
+                f'{options(row, p, pick, lo, first)}</select>'
                 f'<label class="hmc-check hmc-mx__lo"><input type="checkbox" role="switch" name="{e(scope + p)}:local_only" value="1" '
                 f'data-local-only{" checked" if lo else ""}> {e(t("mdl.local_only"))}</label>'
                 f'<span class="hmc-mx__state">' + "<br>".join(x for x in ((cloud + chip + marks).strip(), e(c)) if x)
                 + '</span></div>')
+
+    def uses(v: dict | None) -> str:
+        """The model behind "Automatic" or "Household default"."""
+        return f' <span class="hmc-muted">{e(_model_text(v))}</span>'
 
     def group_(title: str, cells: str) -> str:
         return f'<fieldset class="hmc-mg"><legend>{e(title)}</legend><div class="hmc-mg__cells">{cells}</div></fieldset>'
@@ -1096,11 +1105,11 @@ def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unl
     cells = ""
     for p in models.PURPOSES:
         v = rows[p]["value"]
-        now = f'{v["backend"]}|{v.get("model") or ""}' if v else ""
+        now = "auto|" if rows[p]["auto"] else f'{v["backend"]}|{v.get("model") or ""}' if v else ""
         pick = typed.get(f"{p}:choice", now) if typed else now
         lo = (typed.get(f"{p}:local_only") == "1") if typed else rows[p]["local_only"]
         first = "" if pick else f'<option value="" selected>{e(t("ref.not_set"))}</option>'
-        marks = f' <span class="hmc-muted">{e(t("mdl.custom"))}</span>' if p in custom else ""
+        marks = f' <span class="hmc-muted">{e(t("mdl.custom"))}</span>' if p in custom else uses(v) if pick == "auto|" else ""
         cells += cell("", p, pick, lo, first, v, marks)
     err = f'<p class="hmc-error" role="alert">{e(error)}</p>' if error else ""
     groups = group_(t("settings.household"), cells)
@@ -1112,16 +1121,17 @@ def purpose_grid(view: dict, rows: dict, decl: dict, own: dict, custom: set, unl
                 continue
             o, mine = own.get((a, p)), f"{a}:{p}:choice" in typed
             n_own += bool(o)
-            now = f'{o["value"]["backend"]}|{o["value"]["model"] or ""}' if o else ""
+            now = "" if not o else "auto|" if o["auto"] else f'{o["value"]["backend"]}|{o["value"]["model"] or ""}'
             pick = typed.get(f"{a}:{p}:choice", now) if mine else now
             lo = ((typed.get(f"{a}:{p}:local_only") == "1") if mine
                   else o["local_only"] if o else rows[p]["local_only"])
-            used = (o["value"] if o else rows[p]["value"]) if not mine else (
+            gets = models.given(rows, own, a, p)
+            used = gets if not mine or pick == "auto|" else (
                 {"backend": pick.partition("|")[0], "model": pick.partition("|")[2]} if pick else rows[p]["value"])
             n_cloud += bool(used and used["backend"] in models.CLOUD)
             first = f'<option value=""{" selected" if not pick else ""}>{e(t("mdl.household_default"))}</option>'
-            follows = "" if pick else f' <span class="hmc-muted">{e(_model_text(rows[p]["value"]))}</span>'
-            marks = follows + (f' <span class="hmc-muted">{e(t("mdl.own"))}</span>' if o else "") + (
+            follows = uses(gets) if not pick or pick == "auto|" else ""
+            marks = follows + (f' <span class="hmc-muted">{e(t("mdl.own"))}</span>' if o and not o["auto"] else "") + (
                 f' <span class="hmc-muted">{e(t("mdl.not_handed"))}</span>' if a in (unlinked.get(p) or []) else "")
             cells += cell(a, p, pick, lo, first, used, marks)
         groups += group_(t("mdl.hmc_row") if a == models.HMC else a, cells)
@@ -1170,8 +1180,7 @@ def ladder_fold(view: dict, rows: dict, decl: dict, own: dict, hh: dict, mine: d
         body += (f'<tr><th scope="row">{e(title_say(p))}</th><td>{e(t("settings.household"))}</td>'
                  f'<td>{e(_model_text(base))}</td>{tds}</tr>')
         for a in users:
-            o = own.get((a, p))
-            b = o["value"] if o else base
+            b = models.given(rows, own, a, p)
             tds = "".join(pick(f"{a}:{p}:{r}", p, mine.get((a, p, r)),
                                f'<option value="">{e(t("mdl.ladder_follow", model=(hh[p][r] or {}).get("model") or t("mdl.off")))}</option>',
                                f"{title_say(p)}, {a}, {r}")

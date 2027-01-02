@@ -23,7 +23,7 @@ from . import central, db, modelnew, models
 RUNGS = ("basic", "advanced", "best")
 UPPER = ("advanced", "best")
 # The purposes a model writes an answer for; embeddings and OCR run in the app and have no ladder.
-LADDERED = ("text.extract", "text.label", "text.ask", "vision.extract", "vision.describe")
+LADDERED = models.ANSWERED
 JOB_DAYS = 30
 # The rungs a preset fills above basic, per provider: a reading purpose gets a mid model and the
 # provider's top one; labels get a small model and no best (plan, The ladder).

@@ -110,11 +110,13 @@ def eligible_refs(con, setting_ref: str):
 
 
 def ai_override(con, app: str, ref_id: str):
-    """One app's own value for an `ai/<purpose>` ref (docs/architecture.md), or None: the
-    household row applies. Only `ai/*` refs resolve per app; every other ref is the same for all."""
+    """One app's own value for an `ai/<purpose>` ref (docs/architecture.md), its own row or else what
+    Automatic gives it (models.settle), or None: the household row applies. Only `ai/*` refs resolve per app; every other ref is the same for all."""
     if not ref_id.startswith("ai/"):
         return None
-    r = con.execute("SELECT value_json FROM ai_overrides WHERE app=? AND purpose=?", (app, ref_id[3:])).fetchone()
+    r = con.execute("SELECT value_json, 0 AS n FROM ai_overrides WHERE app=:a AND purpose=:p UNION ALL "
+                    "SELECT value_json, 1 FROM ai_auto WHERE app=:a AND purpose=:p ORDER BY n LIMIT 1",
+                    {"a": app, "p": ref_id[3:]}).fetchone()
     return json.loads(r["value_json"]) if r else None
 
 
@@ -240,3 +242,4 @@ def delete_app_holdings(con, app: str) -> None:
     is called from here."""
     con.execute("DELETE FROM holdings WHERE app=?", (app,))
     con.execute("DELETE FROM ai_overrides WHERE app=?", (app,))
+    con.execute("DELETE FROM ai_auto WHERE app=?", (app,))

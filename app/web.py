@@ -3072,13 +3072,14 @@ async def models_save(request: Request):
             if field == "choice" and p in models.PURPOSES:
                 apps.setdefault(app_, []).append((p, choice, f.get(f"{app_}:{p}:local_only") == "1"))
         try:
-            values, local_only, posted = _household_cells(con, f)
+            values, local_only, auto, posted = _household_cells(con, f)
             todo = {a: _app_cells(con, a, cells) for a, cells in apps.items()}
         except ValueError as e:
             return _html(_settings_page(con, user, models_typed=f, models_error=str(e)), 400)
-        models.save(con, h, values, local_only)
+        models.save(con, h, values, local_only, auto)
         for a, cells in todo.items():
             _store_cells(con, h, a, cells)
+        models.settle(con, h)
         if f.get("link") == "1":
             models.link(con, h, posted)
         return _html(_settings_page(con, user, flash=i18n.t("msg.saved")))
@@ -3086,11 +3087,11 @@ async def models_save(request: Request):
         con.close()
 
 
-def _household_cells(con, f: dict) -> tuple[dict, dict, list]:
-    """({purpose: value}, {purpose: local_only}, the purposes the form carries) of the household's
+def _household_cells(con, f: dict) -> tuple[dict, dict, set, list]:
+    """({purpose: value}, {purpose: local_only}, the ones on Automatic, the purposes the form carries) of the household's
     cells, checked, or ValueError. A cell sent as it stands is not checked again: the form posts
     the whole table, and a choice made before its key went must not refuse the others."""
-    values, local_only, posted = {}, {}, []
+    values, local_only, auto, posted = {}, {}, set(), []
     now = models.current(con)
     for p in models.PURPOSES:
         if not any(f"{p}:{k}" in f for k in ("choice", "backend", "model")):
@@ -3106,13 +3107,20 @@ def _household_cells(con, f: dict) -> tuple[dict, dict, list]:
             if v is None:
                 continue
             backend = v["backend"]
-        if v and f"{p}:endpoint" not in f and (backend, model, lo) == (v["backend"], v.get("model") or "", now[p]["local_only"]):
+        if backend == "auto":
+            if p not in models.ANSWERED:
+                raise ValueError(f"{_model_title(p)}: HMC cannot choose this one")
+            if not now[p]["auto"] or lo != now[p]["local_only"]:
+                values[p], local_only[p] = v or models._row("none"), lo     # settle finds the model
+                auto.add(p)
+            continue
+        if v and not now[p]["auto"] and f"{p}:endpoint" not in f and (backend, model, lo) == (v["backend"], v.get("model") or "", now[p]["local_only"]):
             continue
         # The by-purpose table sends no endpoint: a row's own endpoint stays (the API sets it).
         ep = f[f"{p}:endpoint"] if f"{p}:endpoint" in f else ((v or {}).get("endpoint") or "")
         values[p] = models.check(p, backend, model, ep, lo, con)
         local_only[p] = lo
-    return values, local_only, posted
+    return values, local_only, auto, posted
 
 
 @app.post("/_hmc/admin/models/tier")
@@ -3256,6 +3264,7 @@ async def ai_tokens_save(request: Request):
             # Every model the engine holds takes the count; off the request, Ollama may be slow to answer.
             threading.Thread(target=models.apply_threads, args=(settings.get("ai.ollama", con), user["handle"]),
                              daemon=True).start()
+        models.settle(con, user["handle"])        # a key may have come or gone
         return _html(_settings_page(con, user, flash=i18n.t("msg.saved")))
     finally:
         con.close()
@@ -3268,16 +3277,17 @@ def _app_choices(con, actor: str, app_: str, cells: list) -> bool:
         raise ValueError("choose a model")
     todo = _app_cells(con, app_, cells)
     _store_cells(con, actor, app_, todo)
+    models.settle(con, actor)
     return bool(todo)
 
 
 def _app_cells(con, app_: str, cells: list) -> list:
-    """The cells that change, [(purpose, value | None, local_only)]. `choice` is
-    `<backend>|<model>` from the catalogue, `none|` for off, or empty for the household default
+    """The cells that change, [(purpose, value | None, local_only, on Automatic)]. `choice` is
+    `<backend>|<model>` from the catalogue, `auto|` for Automatic, `none|` for off, or empty for the household default
     (None). ValueError before anything is stored; By purpose and the menu share it. A cell sent as
     it stands is not checked again, as in `_household_cells`."""
     decl = models.declared(con)
-    own = models.overrides(con)
+    own, household = models.overrides(con), models.current(con)
     todo = []
     cat = modelcat.view(con)["rows"]
     for p, choice, lo in cells:
@@ -3286,9 +3296,15 @@ def _app_cells(con, app_: str, cells: list) -> list:
         o = own.get((app_, p))
         if not choice:
             if o:
-                todo.append((p, None, lo))
+                todo.append((p, None, lo, False))
             continue
-        if o and lo == o["local_only"] and choice == f'{o["value"]["backend"]}|{o["value"]["model"] or ""}':
+        if choice == "auto|":
+            if p not in models.ANSWERED:
+                raise ValueError(f"{app_}, {_model_title(p)}: HMC cannot choose this one")
+            if not o or not o["auto"] or lo != o["local_only"]:
+                todo.append((p, models.given(household, own, app_, p) or models._row("none"), lo, True))
+            continue
+        if o and not o["auto"] and lo == o["local_only"] and choice == f'{o["value"]["backend"]}|{o["value"]["model"] or ""}':
             continue
         backend, _, model = choice.partition("|")
         row = next((r for r in cat if r["backend"] == backend and r["model"] == model), None)
@@ -3300,16 +3316,16 @@ def _app_cells(con, app_: str, cells: list) -> list:
             raise ValueError(f"{app_}: {exc}") from None
         if row and row["key"]:
             raise ValueError(f"{model}: no {backend} key is held (Settings, AI tokens)")
-        todo.append((p, value, lo))
+        todo.append((p, value, lo, False))
     return todo
 
 
 def _store_cells(con, actor: str, app_: str, todo: list) -> None:
-    for p, value, lo in todo:
+    for p, value, lo, auto in todo:
         if value is None:
             models.clear_override(con, actor, app_, p)
         else:
-            models.set_override(con, actor, app_, p, value, lo)
+            models.set_override(con, actor, app_, p, value, lo, auto)
 
 
 def _model_title(p: str) -> str:
@@ -10221,7 +10237,7 @@ def _models_fold(con, typed=None, error: str = "", price_typed=None, price_error
     # A refused household row comes back with its form (typed) and shows in its table; a refused
     # tier or pull has none and shows at the top of the fold.
     grid = pages.purpose_grid(view, rows, decl, own, custom, unlinked, error if typed else "", typed,
-                              recommend=modelreview.recommended(con))
+                              recommend=modelreview.recommended(con), reads=models.reads(con))
     return pages.models_fold(t, unlinked, rows, "" if typed else error,
                              open_=bool(price_error or typed or add_error or add_typed or remove_error
                                         or shutdown_error),
@@ -13088,6 +13104,9 @@ def api_models_schema(request: Request):
                         "group": "purposes"})
             out.append({"key": _pword(p) + "-local", "layer": "instance", "type": "bool",
                         "label": f"{p}: local only", "help": "Never sent to a cloud backend.", "group": "local"})
+            if p in models.ANSWERED:
+                out.append({"key": _pword(p) + "-auto", "layer": "instance", "type": "bool", "label": f"{p}: automatic",
+                            "help": "HMC takes the cheapest model that passed the test.", "group": "automatic"})
         return {"schema": "hm-settings/1", "settings": out}
     finally:
         con.close()
@@ -13100,6 +13119,8 @@ def _models_config(con) -> dict:
         out[_pword(p)] = {"value": row["value"] or {"backend": "none", "model": None, "endpoint": None},
                           "owner": "hmc", "ref": None, "source": src}
         out[_pword(p) + "-local"] = {"value": row["local_only"], "owner": "hmc", "ref": None, "source": src}
+        if p in models.ANSWERED:
+            out[_pword(p) + "-auto"] = {"value": row["auto"], "owner": "hmc", "ref": None, "source": src}
     return {"values": out}
 
 
@@ -13131,6 +13152,7 @@ async def api_models_config_put(request: Request):
         now = models.current(con)
         rows = {p: now[p]["value"] for p in models.PURPOSES}
         local = {p: now[p]["local_only"] for p in models.PURPOSES}
+        auto = {p for p in models.PURPOSES if now[p]["auto"] and _pword(p) not in body}     # a model named alone is a choice
         touched = set()
         for word, entry in body.items():
             if not isinstance(entry, dict) or "value" not in entry:
@@ -13141,6 +13163,11 @@ async def api_models_config_put(request: Request):
                     return _bad(f"{word}: true or false")
                 local[by[word[:-6]]] = v
                 touched.add(by[word[:-6]])
+            elif word.endswith("-auto") and by.get(word[:-5]) in models.ANSWERED:
+                if not isinstance(v, bool):
+                    return _bad(f"{word}: true or false")
+                (auto.add if v else auto.discard)(by[word[:-5]])
+                touched.add(by[word[:-5]])
             elif word in by:
                 if not isinstance(v, dict) or not isinstance(v.get("backend"), str):
                     return _bad(f"{word}: a purpose value {{backend, model, endpoint}}")
@@ -13150,12 +13177,16 @@ async def api_models_config_put(request: Request):
                 return _bad(f"{word}: unknown key")
         values = {}
         for p in touched:
+            if p in auto:
+                values[p] = now[p]["value"] or models._row("none")     # settle finds the model
+                continue
             v = rows[p] or {"backend": "none"}
             try:
                 values[p] = models.check(p, v["backend"], v.get("model") or "", v.get("endpoint") or "", local[p], con)
             except ValueError as e:
                 return _bad(str(e))
-        models.save(con, user["handle"], values, {p: local[p] for p in values})
+        models.save(con, user["handle"], values, {p: local[p] for p in values}, auto)
+        models.settle(con, user["handle"])
         models.link(con, user["handle"], purposes=tuple(sorted(values)))
         return _models_config(con)
     finally:
@@ -13379,12 +13410,12 @@ def _choice_items(con, p: str) -> dict:
     items = []
     for a in decl[p]:
         o = own.get((a, p))
-        v = o["value"] if o else rows[p]["value"]
+        v = models.given(rows, own, a, p)
         lo = o["local_only"] if o else rows[p]["local_only"]
         r = by_key.get((v["backend"], v["model"])) if v else None
         model = "not set" if not v else "off" if v["backend"] == "none" else f'{v["model"]} ({v["backend"]})'
         items.append({"id": a, "title": a, "facts": {
-            "choice": "own" if o else "household default",
+            "choice": ("automatic" if o["auto"] else "own") if o else "household default",
             "model": model, "model_id": modelcat.model_id(v["backend"], v["model"]) if v and v["backend"] != "none" else "",
             "local_only": _yes(lo), "local_only_from": "this app" if o else "household",
             "cloud": _yes(v and v["backend"] in models.CLOUD),
@@ -13409,7 +13440,7 @@ def api_models_choices(word: str, request: Request):
 
 @app.put("/_hmc/api/models/choices/{word}/{app_}")
 async def api_models_choice_set(word: str, app_: str, request: Request):
-    """{choice, local_only}: `choice` is `default` (the household's), `off`, or a catalogue
+    """{choice, local_only}: `choice` is `default` (the household's), `auto`, `off`, or a catalogue
     model's id from models/catalogue. The page's checks: one listed for this function, Local only
     before the key. 400 stores and sends nothing."""
     body, early = await _json_body(request)
@@ -13428,8 +13459,8 @@ async def api_models_choice_set(word: str, app_: str, request: Request):
             return _bad("expected {\"choice\": text, \"local_only\": true or false}")
         if choice == "default":
             pick = ""
-        elif choice == "off":
-            pick = "none|"
+        elif choice in ("off", "auto"):
+            pick = {"off": "none|", "auto": "auto|"}[choice]
         else:
             row = next((r for r in modelcat.view(con)["rows"] if modelcat.model_id(r["backend"], r["model"]) == choice), None)
             if not row:
@@ -13468,8 +13499,7 @@ def api_models_ladder(request: Request):
             rows.append({"purpose": p, "for": "household", "basic": _rung_word(cur[p]["value"]),
                          **{r: _rung_word(hh[p][r]) for r in ladder.UPPER}})
             for a in (x for x in decl[p] if x in gw):
-                o = own.get((a, p))
-                rows.append({"purpose": p, "for": a, "basic": _rung_word(o["value"] if o else cur[p]["value"]),
+                rows.append({"purpose": p, "for": a, "basic": _rung_word(models.given(cur, own, a, p)),
                              **{r: _rung_word(mine.get((a, p, r))) for r in ladder.UPPER}})
         return {"ladder": rows}
     finally:

@@ -90,6 +90,13 @@ SCHEMA = [
         set_by     TEXT NOT NULL,
         set_at     INTEGER NOT NULL,
         PRIMARY KEY (app, purpose))""",
+    # What Automatic gives an app that follows the household and reads another kind of paper than
+    # documents (contract 2.37): HMC's own result, rewritten by models.settle, never a person's choice.
+    """CREATE TABLE IF NOT EXISTS ai_auto (
+        app        TEXT NOT NULL,
+        purpose    TEXT NOT NULL,
+        value_json TEXT NOT NULL,
+        PRIMARY KEY (app, purpose))""",
     # HMC#658 (contract 2.19): one row per AI call through the gateway, never the prompt or the
     # output; rows older than aigate.KEEP_DAYS are summed into ai_month.
     """CREATE TABLE IF NOT EXISTS ai_call (
@@ -463,6 +470,7 @@ COLUMNS = [
     # and some never clear (a release skipped on purpose, a day of OOM kills). Dismissed, it
     # leaves the list and the counts; it comes back like an ack, worse or cleared and returned.
     ("attention_ack", "dismissed", "INTEGER NOT NULL DEFAULT 0"),
+    ("ai_overrides", "auto", "INTEGER NOT NULL DEFAULT 0"),   # the app's own row on Automatic (models.settle)
     ("house_checks", "pick", "INTEGER NOT NULL DEFAULT 0"),   # HMC#232: in the optimal set
     ("users", "email", "TEXT"),
     # contract 2.1 `household` (docs/architecture.md D1): 0 for a person who never signs in, a

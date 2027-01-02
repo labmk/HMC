@@ -12,6 +12,11 @@ shown as "custom". **Sizing** proposes a tier from the host's facts (agent `host
 what an Ollama endpoint holds (`/api/tags`). `none` is a backend of every purpose: the
 feature is off, not broken, so a household on a small box still gets working apps.
 
+**Automatic** (contract 2.37) is a mark beside a row's value, as `local_only` is: `settle` keeps the value
+at the cheapest model that passed the model test for what the app reads (modelreview.live), so every
+reader of a row still finds a backend and a model. A tier puts the rows it gives to a cloud on Automatic;
+a model a person picks takes the mark away.
+
 The **engine** (S7a D5b, `docs/architecture.md`): a local tier with no endpoint deploys the
 catalogue's Ollama as `ai`, and the models the tier names are pulled through `/api/pull`, the
 progress held here for the Models fold.
@@ -40,6 +45,8 @@ JOBS = {
     "vision.describe": "a description of an image, prose",
     "vision.extract": "structured data out of a picture: rows, dates, links",
 }
+# What a model answers in words or JSON, which the model test covers: these may be on Automatic and have a ladder.
+ANSWERED = ("text.extract", "text.label", "text.ask", "vision.extract", "vision.describe")
 BACKENDS = ("none", "onnx", "ollama", "openai", "anthropic", "gemini")
 CLOUD = frozenset({"openai", "anthropic", "gemini"})
 # Default on for what reads pictures, off for the text purposes (plan, Decisions).
@@ -138,11 +145,35 @@ def check(purpose: str, backend: str, model: str, endpoint: str, local_only: boo
 
 
 def current(con) -> dict:
-    """{purpose: {"value": dict|None, "local_only": bool}} from the refs table."""
-    out = {}
+    """{purpose: {"value": dict|None, "local_only": bool, "auto": bool, "apps": {app: value}}} from the refs
+    table. `apps`: who follows the household and gets another model from Automatic (`settle`)."""
+    out, kinds = {}, {}
+    for r in con.execute("SELECT * FROM ai_auto"):
+        kinds.setdefault(r["purpose"], {})[r["app"]] = json.loads(r["value_json"])
     for p in PURPOSES:
         f = central.ref_fields(central.get_ref(con, REF[p]))
-        out[p] = {"value": f.get("value"), "local_only": bool(f.get("local_only", p in LOCAL_ONLY))}
+        out[p] = {"value": f.get("value"), "local_only": bool(f.get("local_only", p in LOCAL_ONLY)),
+                  "auto": bool(f.get("auto")), "apps": kinds.get(p, {})}
+    return out
+
+
+def given(rows: dict, own: dict, app: str, purpose: str) -> dict | None:
+    """The value an app gets: its own row, what Automatic gives it, else the household's.
+    rows: current(); own: overrides()."""
+    o = own.get((app, purpose))
+    return o["value"] if o else rows[purpose]["apps"].get(app, rows[purpose]["value"])
+
+
+def reads(con) -> dict:
+    """{app: kind} of the enrolled apps that declare `ai.reads` (contract 2.37)."""
+    out = {}
+    for r in registry.enrolled(con):
+        try:
+            kind = (json.loads(r["contract"]).get("ai") or {}).get("reads")
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if isinstance(kind, str):
+            out[r["app"]] = kind
     return out
 
 
@@ -157,7 +188,7 @@ def custom(con, rows: dict | None = None) -> set[str]:
         return set()
     rows = rows or current(con)
     want = tier_rows(t, settings.get("ai.ollama", con), {p: r["local_only"] for p, r in rows.items()})
-    return {p for p in PURPOSES if rows[p]["value"] is not None and rows[p]["value"] != want[p]}
+    return {p for p in PURPOSES if rows[p]["value"] is not None and not rows[p]["auto"] and rows[p]["value"] != want[p]}
 
 
 def declared(con) -> dict:
@@ -195,37 +226,90 @@ def unlinked(con, decl: dict | None = None) -> dict:
     return {p: [a for a in apps if a != HMC and (a, REF[p]) not in held] for p, apps in decl.items()}
 
 
-def save(con, actor: str, values: dict, local_only: dict) -> None:
-    """Store the rows that changed (value or `local_only`). values/local_only: {purpose: ...},
-    already checked. The apps holding a purpose read it from `app/state` (contract 2.0)."""
+def save(con, actor: str, values: dict, local_only: dict, auto=()) -> None:
+    """Store the rows that changed. values/local_only: {purpose: ...}, already checked; auto: the
+    purposes of `values` on Automatic, every other one is a person's choice. The apps holding a purpose read it from `app/state` (contract 2.0)."""
     now = current(con)
     for p in PURPOSES:
         if p not in values:
             continue
-        if now[p]["value"] == values[p] and now[p]["local_only"] == local_only[p]:
+        if now[p]["value"] == values[p] and now[p]["local_only"] == local_only[p] and now[p]["auto"] == (p in auto):
             continue
-        central.upsert_ref(con, actor, REF[p], {"value": values[p], "local_only": local_only[p]}, None)
+        central.upsert_ref(con, actor, REF[p], {"value": values[p], "local_only": local_only[p],
+                                                **({"auto": True} if p in auto else {})}, None)
+
+
+def settle(con, actor: str = HMC) -> list[str]:
+    """Give every row on Automatic the cheapest model that passed the test, among those a held key or this
+    server reaches, and an app that reads another kind of paper the one that passed for that kind. With
+    no such model a row keeps the one it has, or its tier's when local only refuses that. Nothing but rows on
+    Automatic changes. Returns "who: purpose model" lines. Run after a change of a model, a key or the
+    feed and on the daily loop's tick, which also meets an app installed since."""
+    from . import modelreview, modeltest     # both import this module
+    rows, own, decl, kinds = current(con), overrides(con), declared(con), reads(con)
+    picks: dict[bool, dict] = {}
+
+    def pick(p: str, app: str, lo: bool, now: dict | None) -> dict:
+        if lo not in picks:
+            picks[lo] = modelreview.recommended(con, {q: lo for q in ANSWERED})
+        for f in (modeltest.named(p, kinds.get(app, modeltest.DOCUMENTS)), p):
+            if f in picks[lo]:
+                backend, model = picks[lo][f]
+                if now and (now["backend"], now["model"]) == (backend, model):
+                    return now                    # its own endpoint stays
+                if backend != "ollama" or settings.get("ai.ollama", con):
+                    return check(p, backend, model, "", lo, con)
+        if now and not (lo and now["backend"] in CLOUD):
+            return now
+        t = tier(con)
+        return tier_rows(t, settings.get("ai.ollama", con), {q: lo for q in PURPOSES})[p] if t else _row("none")
+
+    out, follow = [], {}
+    for p in ANSWERED:
+        r = rows[p]
+        if r["auto"]:
+            v = pick(p, "", r["local_only"], r["value"])
+            if v != r["value"]:
+                save(con, actor, {p: v}, {p: r["local_only"]}, {p})
+                out.append(f"household: {p} {v['model'] or '-'}")
+            for a in decl[p]:
+                if (a, p) not in own and kinds.get(a) and (mine := pick(p, a, r["local_only"], v)) != v:
+                    follow[a, p] = mine
+    for (a, p), o in own.items():
+        if o["auto"] and (v := pick(p, a, o["local_only"], o["value"])) != o["value"]:
+            set_override(con, actor, a, p, v, o["local_only"], True)
+            out.append(f"{a}: {p} {v['model'] or '-'}")
+    had = {(a, p): v for p in PURPOSES for a, v in rows[p]["apps"].items()}
+    for k in had.keys() - follow.keys():
+        con.execute("DELETE FROM ai_auto WHERE app=? AND purpose=?", k)
+    for (a, p), v in follow.items():
+        if had.get((a, p)) != v:
+            con.execute("INSERT OR REPLACE INTO ai_auto(app, purpose, value_json) VALUES (?,?,?)", (a, p, json.dumps(v)))
+            db.audit(con, actor, "ai-auto", f"{a}/{p}", f"{v['backend']} {v['model'] or '-'}")
+            out.append(f"{a}: {p} {v['model'] or '-'}")
+    return out
 
 
 def overrides(con) -> dict:
-    """{(app, purpose): {"value", "local_only", "set_by", "set_at"}}: apps' own rows (Part B)."""
+    """{(app, purpose): {"value", "local_only", "auto", "set_by", "set_at"}}: apps' own rows (Part B)."""
     return {(r["app"], r["purpose"]): {"value": json.loads(r["value_json"]), "local_only": bool(r["local_only"]),
-                                       "set_by": r["set_by"], "set_at": r["set_at"]}
+                                       "auto": bool(r["auto"]), "set_by": r["set_by"], "set_at": r["set_at"]}
             for r in con.execute("SELECT * FROM ai_overrides ORDER BY app, purpose")}
 
 
-def set_override(con, actor: str, app: str, purpose: str, value: dict, local_only: bool) -> None:
+def set_override(con, actor: str, app: str, purpose: str, value: dict, local_only: bool,
+                 auto: bool = False) -> None:
     """One app's own row for a purpose, read by that app alone. value: check()'s, made with this
     `local_only`, which wins for the app over the household's. Only an app declaring the purpose
     takes one."""
     if app not in declared(con).get(purpose, []):
         raise ValueError(f"{app} does not declare {purpose}")
-    con.execute("INSERT INTO ai_overrides(app, purpose, value_json, local_only, set_by, set_at) VALUES (?,?,?,?,?,?) "
+    con.execute("INSERT INTO ai_overrides(app, purpose, value_json, local_only, auto, set_by, set_at) VALUES (?,?,?,?,?,?,?) "
                 "ON CONFLICT(app, purpose) DO UPDATE SET value_json=excluded.value_json, local_only=excluded.local_only, "
-                "set_by=excluded.set_by, set_at=excluded.set_at",
-                (app, purpose, json.dumps(value), int(local_only), actor, int(time.time())))
+                "auto=excluded.auto, set_by=excluded.set_by, set_at=excluded.set_at",
+                (app, purpose, json.dumps(value), int(local_only), int(auto), actor, int(time.time())))
     db.audit(con, actor, "ai-override-set", f"{app}/{purpose}",
-             f"{value['backend']} {value['model'] or '-'}{' local only' if local_only else ''}")
+             f"{value['backend']} {value['model'] or '-'}{' local only' if local_only else ''}{' automatic' if auto else ''}")
 
 
 def clear_override(con, actor: str, app: str, purpose: str) -> None:
@@ -235,7 +319,8 @@ def clear_override(con, actor: str, app: str, purpose: str) -> None:
 
 
 def apply_tier(con, actor: str, name: str, ollama: str | None = None) -> None:
-    """The switch: rewrite every row from `name`, keeping each row's `local_only`, and the
+    """The switch: rewrite every row from `name`, keeping each row's `local_only`, with Automatic on the ones
+    a cloud answers, and the
     household's ladder from the tier's preset (HMC#658)."""
     if name not in TIER_NAMES:
         raise ValueError(f"choose one of {', '.join(TIER_NAMES)}")
@@ -245,9 +330,11 @@ def apply_tier(con, actor: str, name: str, ollama: str | None = None) -> None:
         settings.put(con, actor, "ai.tier", name)
     rows = current(con)
     lo = {p: r["local_only"] for p, r in rows.items()}
-    save(con, actor, tier_rows(name, settings.get("ai.ollama", con), lo), lo)
+    want = tier_rows(name, settings.get("ai.ollama", con), lo)
+    save(con, actor, want, lo, {p for p in ANSWERED if want[p]["backend"] in CLOUD})
     from . import ladder     # it imports this module
     ladder.apply_preset(con, actor, name)
+    settle(con, actor)
 
 
 def attention_items(con) -> list[dict]:

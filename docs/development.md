@@ -117,6 +117,14 @@ Update `searchindex.py` when adding a searchable label or field. Its
 and hints in the reader's language. Locations end in `#hmc-find=<label>`.
 `tests/test_search_index.py` compares the index with the pages.
 
+## Automatic models
+
+`models.settle` keeps the rows marked `auto` at the pick of `modelreview.live`. The mark sits beside a
+concrete value, so readers of a row need no special case. It runs on the tick loop and after every save
+of a model, a tier or a key. An app that follows the household and declares `ai.reads` gets its own value
+in `ai_auto`. The jobs of the test are in `app/modeltest.py` and `app/financeexam.py`; a changed job
+changes `exam_id`, and `hmmodels` tests every model again on its next run.
+
 ## Model requests
 
 Apps call `/_hmc/ai/run` with their app key. The gateway applies the app or household

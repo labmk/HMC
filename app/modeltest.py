@@ -15,20 +15,25 @@ HMC spends nothing on them. A local model depends on the machine, so the review 
 function is set to or limited to here; that result is asked again when the test changes or after
 FRESH_DAYS. A cloud model takes every job twice, a local one once: a local job takes minutes.
 
+A function's test may come in a second kind, for apps that read other papers than documents (contract 2.37,
+`ai.reads`): `text.extract@finance` is its key in EXAM, in the feed and in the results. In a finance job the
+rows add up to a printed total, and an answer whose rows do not is worth nothing: an app refuses it too.
+
 hmmodels imports this module from main: EXAM, PASS, REPEATS, FRESH_DAYS, `exam_id`, `_pictures`,
-`measure` and `passed` are its interface."""
+`measure`, `passed` and `split` are its interface."""
 from __future__ import annotations
 
 import concurrent.futures
 import datetime
 import hashlib
 import json
+import math
 import pathlib
 import random
 import re
 import time
 
-from . import models
+from . import financeexam, models
 
 PASS = 0.95              # the share of facts right a recommended model needs, with no unusable answer
 REPEATS = 2              # times a cloud model does each job
@@ -164,6 +169,20 @@ has no reference number, and the amount is negative for a line ending in - and p
     ],
 }
 
+DOCUMENTS = "documents"
+EXAM |= {f"{p}@finance": jobs for p, jobs in financeexam.JOBS.items()}
+
+
+def split(function: str) -> tuple[str, str]:
+    """(purpose, kind) of a key of EXAM."""
+    p, _, kind = function.partition("@")
+    return p, kind or DOCUMENTS
+
+
+def named(p: str, kind: str) -> str:
+    """The key of EXAM for a purpose and what an app reads: the documents' where the kind has no test."""
+    return f"{p}@{kind}" if f"{p}@{kind}" in EXAM else p
+
 
 def _pictures() -> dict:
     return {c[2]: (PICTURES / c[2]).read_bytes() for cases in EXAM.values() for c in cases if c[2]}
@@ -210,9 +229,39 @@ def grade(want, text: str) -> float:
         return 0.0
     if not isinstance(got, dict):
         return 0.0
+    if not _adds_up(want, got):
+        return 0.0
+    right, total = _count(want, got)
+    return right / total
+
+
+def _num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return math.nan                 # equal to nothing: a sum with it is wrong
+
+
+def _adds_up(want: dict, got: dict) -> bool:
+    """The rows read come to the printed total: bookings from the opening to the closing balance, holdings to
+    their value. True for an answer that has neither."""
+    rows = lambda k, f: sum(_num(r.get(f)) if isinstance(r, dict) else math.nan for r in got[k]) if isinstance(got.get(k), list) else math.nan
+    if "balances" in want:
+        b = got.get("balances") if isinstance(got.get("balances"), dict) else {}
+        return abs(_num(b.get("opening")) + rows("transactions", "amount") - want["balances"]["closing"]) < 0.005
+    if "positions" in want:
+        return abs(rows("positions", "value") - want["total"]) < 0.005
+    return True
+
+
+def _count(want: dict, got: dict) -> tuple[int, int]:
+    """(facts right, facts) of an object, one inside another included."""
     right = total = 0
     for k, v in want.items():
-        if isinstance(v, list) and v and isinstance(v[0], dict):
+        if isinstance(v, dict):
+            r, n = _count(v, got[k] if isinstance(got.get(k), dict) else {})
+            right, total = right + r, total + n
+        elif isinstance(v, list) and v and isinstance(v[0], dict):
             rows = list(got[k]) if isinstance(got.get(k), list) else []
             total += max(len(v), len(rows))
             for w in v:
@@ -223,7 +272,7 @@ def grade(want, text: str) -> float:
         else:
             total += 1
             right += k in got and _same(v, got[k])
-    return right / total
+    return right, total
 
 
 # --- the results ----------------------------------------------------------------------------

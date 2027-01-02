@@ -167,7 +167,7 @@ def test_the_feeds_test_results_are_taken_even_from_a_file_an_older_hmc_applied(
         s = modelfeed.poll(con, 1000, force=True, get=_get(doc))
         assert s["error"] == "" and s["tests"] == 1 and count() == 1
         con.execute("DELETE FROM model_test")
-        modelfeed._save(con, {k: v for k, v in s.items() if k != "tests"})
+        modelfeed._save(con, {k: v for k, v in s.items() if k != "known"})
         modelfeed.poll(con, 2000, force=True, get=_get(doc))
         assert count() == 1
         modelfeed.poll(con, 3000, force=True, get=_get(_feed(_m("gpt-t"), version="0.00.3")))       # a feed without results

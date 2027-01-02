@@ -2,6 +2,13 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Automatic models (5.06.0)
+
+- **Automatic** is a new choice per purpose and per app: the cheapest tested model from the providers whose key is set.
+- A tier puts its cloud purposes on Automatic, so a new installation starts with it. Models chosen before stay.
+- The model test has a second kind for bank, card and depot statements, graded on balances and totals.
+- An app that declares `ai.reads: finance` (contract 2.37) gets the model that passed on statements.
+
 ## Model tests shared through the feed (5.05.0)
 
 - Test results of cloud models come with the model feed, tested once for every HMC. A review no longer spends money on tests.

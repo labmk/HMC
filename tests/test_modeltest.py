@@ -14,7 +14,8 @@ def _truth(want):
     """The right answer to a job, as a model would write it."""
     if isinstance(want, list):
         return " ".join(g[0] for g in want)
-    first = lambda v: [{k: first(x) for k, x in r.items()} for r in v] if isinstance(v, list) and isinstance(v[0], dict) \
+    first = lambda v: {k: first(x) for k, x in v.items()} if isinstance(v, dict) \
+        else [first(r) for r in v] if isinstance(v, list) and isinstance(v[0], dict) \
         else v[0] if isinstance(v, list) else v
     return json.dumps({k: first(v) for k, v in want.items()})
 
@@ -131,3 +132,16 @@ def test_the_feeds_results_replace_the_cloud_ones_and_keep_the_local(admin):
         assert set(mt.results(con)) == {("here:1b", "ollama", "text.ask"), ("gpt-x", "openai", "text.ask")}
     finally:
         con.close()
+
+
+def test_a_finance_answer_whose_rows_do_not_come_to_the_total_is_worth_nothing():
+    for _, want, _ in (c for p in ("text.extract@finance", "vision.extract@finance") for c in mt.EXAM[p]):
+        rows, amount = ("transactions", "amount") if "transactions" in want else ("positions", "value")
+        right = json.loads(_truth(want))
+        off = [{**right[rows][0], amount: right[rows][0][amount] + 0.01}, *right[rows][1:]]
+        for wrong in (right[rows][1:], off, None, [{}], [3]):
+            assert mt.grade(want, json.dumps({**right, rows: wrong})) == 0.0
+        day = "booking_date" if rows == "transactions" else "name"
+        assert 0.8 < mt.grade(want, json.dumps({**right, rows: [{**right[rows][0], day: "x"}, *right[rows][1:]]})) < 1.0
+    assert mt.split("text.ask") == ("text.ask", "documents") and mt.split("text.ask@x") == ("text.ask", "x")
+    assert mt.named("text.ask", "finance") == "text.ask" and mt.named("text.extract", "finance") == "text.extract@finance"
