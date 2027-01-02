@@ -155,3 +155,22 @@ def test_a_new_installation_reads_the_feed_on_github_and_an_empty_value_turns_it
         assert settings.source(modelfeed.KEY, con) == ("", "saved")
     finally:
         con.close()
+
+
+def test_the_feeds_test_results_are_taken_even_from_a_file_an_older_hmc_applied(client):
+    con = db.connect()
+    try:
+        settings.put(con, "t", "ai.model_feed", "http://feed.test/models.json")
+        doc = {**_feed(_m("gpt-t")), "tests": [{"provider": "openai", "id": "gpt-t", "function": "text.ask", "test": "a1", "score": 1.0,
+               "jobs": 12, "unusable": 0, "tokens_in": 300, "tokens_out": 20, "seconds": 1.2, "at": "2027-01-02"}]}
+        count = lambda: con.execute("SELECT COUNT(*) FROM model_test WHERE model='gpt-t'").fetchone()[0]   # noqa: E731
+        s = modelfeed.poll(con, 1000, force=True, get=_get(doc))
+        assert s["error"] == "" and s["tests"] == 1 and count() == 1
+        con.execute("DELETE FROM model_test")
+        modelfeed._save(con, {k: v for k, v in s.items() if k != "tests"})
+        modelfeed.poll(con, 2000, force=True, get=_get(doc))
+        assert count() == 1
+        modelfeed.poll(con, 3000, force=True, get=_get(_feed(_m("gpt-t"), version="0.00.3")))       # a feed without results
+        assert count() == 1
+    finally:
+        con.close()

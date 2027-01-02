@@ -1,13 +1,11 @@
 """Reviewing the catalogue (docs/architecture.md): the cloud model's answer is checked before
-it is proposed, a proposal changes nothing until Apply, a function in use is never removed, the
-schedule runs in calendar slots, and Local only greys the cloud models of its row."""
-import datetime
+it is proposed, a proposal changes nothing until Apply, a function in use is never removed,
+the recommendation comes from the feed's results, and Local only greys the cloud models of its row."""
 import re
 import json
-import time
 
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
-from app import central, db, house, jobs, modelcat, modelreview, models, modeltest, settings
+from app import central, db, house, jobs, modelcat, modelreview, models, modeltest
 
 
 def _con():
@@ -133,53 +131,6 @@ def test_discard_closes_the_proposal_and_writes_nothing(admin):
         con.close()
 
 
-def _at(*a):
-    return datetime.datetime(*a).timestamp()
-
-
-def test_the_schedule_uses_calendar_slots_at_four():
-    assert modelreview.slot_start("monthly", _at(2026, 11, 12, 9)) == _at(2026, 11, 1, 4)
-    assert modelreview.slot_start("monthly", _at(2026, 11, 1, 3)) == _at(2026, 10, 1, 4)
-    assert modelreview.slot_start("weekly", _at(2026, 11, 12, 9)) == _at(2026, 11, 9, 4)     # a Monday
-    assert modelreview.slot_start("quarterly", _at(2026, 11, 12, 9)) == _at(2026, 10, 1, 4)
-    assert modelreview.slot_start("quarterly", _at(2026, 1, 1, 2)) == _at(2025, 10, 1, 4)
-    assert not modelreview.due("on", "monthly", None, _at(2026, 11, 12))                       # not armed
-    assert modelreview.due("on", "monthly", _at(2026, 10, 20), _at(2026, 11, 2))
-    assert not modelreview.due("on", "monthly", _at(2026, 11, 1, 5), _at(2026, 11, 20))
-    assert not modelreview.due("off", "monthly", _at(2026, 10, 20), _at(2026, 11, 2))
-
-
-def test_the_schedule_is_on_monthly_by_default_arms_first_and_needs_the_key(admin, monkeypatch):
-    con = _con()
-    try:
-        assert settings.get("ai.review_auto", con) == "on" and settings.get("ai.review_every", con) == "monthly"
-        queued = lambda: con.execute("SELECT actor FROM jobs WHERE kind='modelreview'").fetchall()   # noqa: E731
-        modelreview.tick(_at(2026, 10, 20))
-        assert modelreview._meta(con, modelreview.LAST) and queued() == []                     # armed only
-        monkeypatch.setattr(house, "openai_key", lambda con: None)
-        modelreview.tick(_at(2026, 11, 2))
-        assert queued() == []
-        monkeypatch.setattr(house, "openai_key", lambda con: "sk-synthetic")
-        modelreview._put(con, modelreview.LAST, str(_at(2026, 10, 20)))
-        modelreview.tick(_at(2026, 11, 2))
-        assert [r["actor"] for r in queued()] == [jobs.SCHEDULED]
-        assert jobs._scheduled({"actor": jobs.SCHEDULED, "kind": "modelreview"})
-        assert not jobs._scheduled({"actor": jobs.SCHEDULED, "kind": "loadrun"})
-    finally:
-        con.close()
-
-
-def test_the_schedule_form_is_a_checkbox_and_a_dropdown(admin):
-    r = admin.post("/_hmc/admin/models/review-schedule", data={"every": "quarterly"})
-    assert r.status_code == 200
-    con = _con()
-    try:
-        assert settings.get("ai.review_auto", con) == "off" and settings.get("ai.review_every", con) == "quarterly"
-        assert admin.post("/_hmc/admin/models/review-schedule", data={"auto": "on", "every": "daily"}).status_code == 400
-    finally:
-        con.close()
-
-
 def test_local_only_greys_the_cloud_models_of_its_row(admin):
     con = _con()
     try:
@@ -189,14 +140,14 @@ def test_local_only_greys_the_cloud_models_of_its_row(admin):
         row = html.split('id="mg-household-vision-describe"')[1].split("</select>")[0]
         assert f'value="openai|{models.CLOUD_VISION}" data-cloud disabled' in row
         assert f'value="ollama|{models.VLM}"' in row and f'ollama|{models.VLM}" data-cloud' not in row
-        assert "Review the catalogue" in html and 'name="auto" value="on" checked' in html
+        assert "Review the catalogue" in html
     finally:
         con.close()
 
 
 class _Ctx:
     def __init__(self, con):
-        self.con, self.job, self.phases = con, {"actor": jobs.SCHEDULED}, []
+        self.con, self.job, self.phases = con, {"actor": "t"}, []
 
     def progress(self, phase, completed=0, total=None):
         self.phases.append(phase)
@@ -209,7 +160,7 @@ def test_the_job_asks_the_households_cloud_model_with_what_hmc_can_connect(admin
     con = _con()
     try:
         asked, tested = {}, []
-        monkeypatch.setattr(modeltest, "run", lambda ctx, wanted, *a: tested.append(wanted) or ({}, 0.0))
+        monkeypatch.setattr(modeltest, "run", lambda ctx, wanted, *a: tested.append(wanted) or {})
         monkeypatch.setattr(house, "openai_key", lambda con: "sk-synthetic")
         monkeypatch.setattr(modelreview, "openai_models", lambda key: [models.CLOUD_TEXT, models.CLOUD_VISION])
         monkeypatch.setattr(models, "ollama_models", lambda ep, timeout=3.0: ([models.VLM], ""))
@@ -223,9 +174,7 @@ def test_the_job_asks_the_households_cloud_model_with_what_hmc_can_connect(admin
         assert set(asked["user"]["functions"]) == set(modelreview.REVIEWED)
         assert asked["user"]["ollama_held"] == [models.VLM]
         assert all(m["backend"] in modelreview.BACKENDS for m in asked["user"]["catalogue"])
-        # the test takes what the proposal would make of the catalogue, and its results are the recommendation
-        assert (models.CLOUD_TEXT, "vision.extract") in {(w["model"], w["function"]) for w in tested[0]}
-        assert all(r["pick"] is None and r["untested"] for r in result["recommend"].values()) and result["spent"] == 0.0
+        assert all(w["backend"] == "ollama" for w in tested[0])         # a review pays for no cloud test
         assert [(c["model"], c["add"]) for c in result["changes"]] == [(models.CLOUD_TEXT, ["vision.extract"])]
         assert asked["user"]["anthropic_available"] == []       # no Anthropic key held
         monkeypatch.setattr(house, "key", lambda con, provider: "sk-ant-synthetic" if provider == "anthropic" else None)
@@ -317,37 +266,28 @@ CLAUDES = {(m, "anthropic"): ["text.ask"] for m in
 SAME = {k: (2.0, 10.0) for k in CLAUDES}
 
 
-def _taken(con, price=SAME, cat=CLAUDES, lo=None, used=frozenset(), have=(), ids=None):
-    listed = {"openai": None, "gemini": None, "anthropic": [m for m, _ in CLAUDES] if ids is None else ids}
-    wanted, why = modelreview.candidates(con, cat, listed, list(have), price, lo or {}, used)
+def _taken(price=SAME, cat=CLAUDES, lo=None, used=frozenset(), have=(), ids=None, passed=()):
+    listed = {"anthropic": [m for m, _ in CLAUDES] if ids is None else ids}
+    wanted, why = modelreview.candidates(cat, listed, list(have), price, lo or {}, used, set(),
+                                         {(m, "anthropic", "text.ask") for m in passed})
     return {w["model"] for w in wanted if (w["model"], w["backend"], w["function"]) not in why}, why
 
 
-def test_an_older_version_is_tested_only_while_the_newer_one_is_no_plain_replacement(admin):
-    con, new = _con(), ("claude-sonnet-5-6", "anthropic")
-    try:
-        newest = {"claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"}
-        assert _taken(con)[0] == newest
-        assert "claude-sonnet-5-5" in _taken(con, price={**SAME, new: (2.0, 12.0)})[0]              # the newer costs more
-        assert "claude-sonnet-5-5" in _taken(con, cat={**CLAUDES, new: ["text.label"]})[0]           # or lacks the function
-        assert "claude-sonnet-5-5" in _taken(con, ids=["claude-sonnet-5-5"])[0]                      # or the key has no access
-        monthly = {k: v for k, v in SAME.items() if k != new}
-        got, why = _taken(con, price=monthly)
-        assert new[0] not in got and why[(*new, "text.ask")] == "no price"
-    finally:
-        con.close()
+def test_a_newer_version_replaces_the_older_once_it_passed():
+    old, new = "claude-sonnet-5-5", "claude-sonnet-5-6"
+    assert old in _taken()[0] and old in _taken(passed=[old])[0]              # the newer one has no result: no switch yet
+    assert old not in _taken(passed=[old, new])[0]
+    assert old in _taken(price={**SAME, (new, "anthropic"): (2.0, 12.0)}, passed=[old, new])[0]     # the newer costs more
+    assert old in _taken(ids=[old], passed=[old, new])[0]                                           # or is not reached
 
 
-def test_local_only_takes_no_cloud_model_and_a_local_one_waits_until_it_is_used(admin):
-    con, cat = _con(), {**CLAUDES, (models.QWEN25, "ollama"): ["text.ask"], ("absent:1b", "ollama"): ["text.ask"]}
-    try:
-        assert _taken(con, cat=cat, lo={"text.ask": True}, have=[models.QWEN25])[0] == {models.QWEN25}
-        got, why = _taken(con, cat=cat, have=[models.QWEN25])
-        assert models.QWEN25 not in got and (models.QWEN25, "ollama", "text.ask") in why
-        assert models.QWEN25 in _taken(con, cat=cat, have=[models.QWEN25], used={(models.QWEN25, "ollama", "text.ask")})[0]
-        assert "absent:1b" not in {m for m, _, _ in why}           # not pulled: no choice, not mentioned
-    finally:
-        con.close()
+def test_local_only_takes_no_cloud_model_and_a_local_one_waits_until_it_is_used():
+    cat = {**CLAUDES, (models.QWEN25, "ollama"): ["text.ask"], ("absent:1b", "ollama"): ["text.ask"]}
+    assert _taken(cat=cat, lo={"text.ask": True}, have=[models.QWEN25])[0] == {models.QWEN25}
+    got, why = _taken(cat=cat, have=[models.QWEN25])
+    assert models.QWEN25 not in got and (models.QWEN25, "ollama", "text.ask") in why
+    assert models.QWEN25 in _taken(cat=cat, have=[models.QWEN25], used={(models.QWEN25, "ollama", "text.ask")})[0]
+    assert "absent:1b" not in {m for m, _, _ in why}           # not pulled: no choice, not mentioned
 
 
 def test_a_version_older_than_one_held_is_not_proposed():
@@ -358,44 +298,36 @@ def test_a_version_older_than_one_held_is_not_proposed():
         {"claude-sonnet-5": "older than claude-sonnet-5-6, which the catalogue has"}
 
 
-def test_the_table_marks_the_newest_pick_once_the_catalogue_lists_it(admin):
+def test_the_recommendation_follows_the_feeds_results_without_a_review(admin, monkeypatch):
     """Shown on the review page and as a mark in By purpose; the household's model is unchanged."""
     con = _con()
     try:
+        monkeypatch.setattr(house, "key", lambda con, p: "sk-synthetic" if p == "openai" else None)
         _hold_key(con)
         before = models.current(con)
-        row = {"backend": "openai", "jobs": 8, "unusable": 0, "cost": None, "passed": True, "at": "2026-11-14"}
-        pick = {**row, "model": models.CLOUD_TEXT, "score": 0.96, "usd": 0.61, "seconds": 2.1}
-        stronger = {**row, "model": models.CLOUD_VISION, "score": 1.0, "usd": 7.2, "seconds": 5.0}
-        new = {**row, "model": "gpt-listed", "score": 1.0, "usd": 0.2, "seconds": 1.0}
-        f = lambda *tested, pick, stronger=None: {"pick": pick, "stronger": stronger, "tested": list(tested), "untested": []}
-        jid = _finished(con, {"at": "2026-11-14", "reviewer": models.CLOUD_VISION, "dropped": [], "changes": [
-            {"model": "gpt-listed", "backend": "openai", "new": True, "purposes": ["text.label"],
-             "add": ["text.label"], "remove": [], "kept": [], "reason": "new"}],
-            "recommend": {"text.extract": f(pick, stronger, pick=pick, stronger=stronger), "text.label": f(new, pick=new),
-                          "text.ask": f({**pick, "passed": False}, pick=None),
-                          # an older review's opinion, without a test: neither shown nor marked
-                          "vision.extract": {"pick": {"model": models.CLOUD_VISION, "backend": "openai", "reason": "trust me"},
-                                             "cheaper": None, "stronger": None}}})
-        view = modelcat.view(con)
-        # gpt-listed is not in the catalogue until Apply: only text.extract is marked
-        assert modelreview.recommended(con, view) == {"text.extract": ("openai", models.CLOUD_TEXT)}
+        row = {"provider": "openai", "function": "text.extract", "test": "another", "jobs": 8, "unusable": 0,
+               "tokens_in": 1000, "tokens_out": 200, "seconds": 2.1, "at": "2026-11-14"}
+        rows = [{**row, "id": models.CLOUD_TEXT, "score": 0.96}, {**row, "id": models.CLOUD_VISION, "score": 1.0},
+                {**row, "id": models.CLOUD_TEXT, "function": "text.ask", "score": 0.5},
+                {**row, "id": "claude-x", "provider": "anthropic", "score": 1.0}]
+        con.execute("UPDATE models_catalogue SET review_purposes_json=? WHERE model=?",
+                    (json.dumps(["text.extract", "text.ask"]), models.CLOUD_VISION))
+        con.execute("INSERT INTO models_catalogue(model, backend, purposes_json, price_in, price_out) "
+                    "VALUES ('claude-x','anthropic','[\"text.extract\"]',0.01,0.01), ('gpt-dear','openai','[\"text.extract\"]',50,90)")
+        assert modelreview.recommended(con) == {}
+        assert modeltest.take(con, rows) == 4
+        assert modelreview.recommended(con) == {"text.extract": ("openai", models.CLOUD_TEXT)}      # no Anthropic key: not claude-x
+        f = modelreview.live(con)
+        assert f["text.extract"]["stronger"]["model"] == models.CLOUD_VISION
+        why = {(p, u["model"]): u["why"] for p, r in f.items() for u in r["untested"]}
+        assert why["text.extract", "gpt-dear"] == "not needed: a cheaper model of this provider passes"
+        assert why["text.ask", models.CLOUD_VISION] == "the model feed has no result for it yet"
         page = admin.get("/_hmc/admin/tasks/modelreview").text
         assert "<h2>Recommended</h2>" in page and "<h3>Text: structured extraction</h3>" in page
-        assert "96% right, $0.61 per 1000 jobs, 2.1 s per job" in page and "Stronger: <strong>" in page
-        assert "No tested model passed" in page and "trust me" not in page.split("<h2>Recommended</h2>")[1].split("</section>")[0]
-        assert page.index("/discard") < page.index("<h2>Recommended</h2>")     # Apply is about the changes only
-        html = web._models_fold(con)
-        cell = html.split('id="mg-household-text-extract"')[1].split("</fieldset>")[0]
+        assert "96% right, $" in page and "Stronger: <strong>" in page and "No tested model passed" in page and "/apply" not in page
+        cell = web._models_fold(con).split('id="mg-household-text-extract"')[1].split("</fieldset>")[0]
         assert f"{models.CLOUD_TEXT} (openai) · recommended</option>" in cell
         assert models.current(con) == before          # a recommendation applies nothing
-        assert admin.post("/_hmc/admin/tasks/modelreview/apply", data={"job": jid}, follow_redirects=False).status_code == 303
-        assert modelreview.recommended(con, modelcat.view(con)) == {"text.extract": ("openai", models.CLOUD_TEXT),
-                                                                     "text.label": ("openai", "gpt-listed")}
-        assert models.current(con) == before
-        # still shown after Apply, without the Apply button
-        page = admin.get("/_hmc/admin/tasks/modelreview").text
-        assert "Recommended, review of 2026-11-14" in page and "/apply" not in page.split("Recommended, review of")[1]
     finally:
         con.close()
 

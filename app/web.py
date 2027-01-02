@@ -116,7 +116,7 @@ async def lifespan(_app):
               "a lost last admin comes back with the recovery code at /_hmc/recover", flush=True)
     task = asyncio.create_task(backup.loop(also=(attention.tick, _routing_tick, auditlog.tick,
                                                          hostaudit.tick, services.monitor_tick, metrics.loop_done,
-                                                         space.tick, modelreview.tick, origin.tick, modelfeed.tick, modelnew.tick,
+                                                         space.tick, origin.tick, modelfeed.tick, modelnew.tick,
                                                          _retire_tick, _autoupdate_tick, troubleshoot.tick, searchindex.tick,
                                                          demo.tick)))
     worker = asyncio.create_task(jobs.loop(_issue))
@@ -3471,25 +3471,6 @@ def _catalogue_add(who: str, typed: dict) -> str:
                             typed.get("price_in", ""), typed.get("price_out", ""))
         modelcat.push_costs(con, who)   # contract 1.42
         return line
-    finally:
-        con.close()
-
-
-@app.post("/_hmc/admin/models/review-schedule")
-async def models_review_schedule(request: Request):
-    """The catalogue review's schedule: a checkbox and how often (docs/architecture.md)."""
-    f = await _form(request)
-    con = _con()
-    try:
-        user, early = _page_user(request, con, admin=True)
-        if early:
-            return early
-        try:
-            settings.put(con, user["handle"], "ai.review_auto", "on" if f.get("auto") == "on" else "off")
-            settings.put(con, user["handle"], "ai.review_every", f.get("every", ""))
-        except ValueError as exc:
-            return _html(_settings_page(con, user, price_error=str(exc)), 400)
-        return _html(_settings_page(con, user, flash=i18n.t("mdl.rv.saved")))
     finally:
         con.close()
 
@@ -7466,7 +7447,7 @@ _SETTING_GROUP = {**{k: "operations" for k in settings.OPERATIONS}, **{k: "atten
                   **{k: "routing" for k in settings.ROUTING}, **{k: "upload" for k in settings.UPLOAD},
                   **{k: "audit" for k in settings.AUDIT},
                   "alarm.tg_chat": "alarm", "ai.tier": "ai", "ai.ollama": "ai", "ai.host_watts": "ai",
-                  "ai.review_auto": "ai", "ai.review_every": "ai", "ai.model_feed": "ai",
+                  "ai.model_feed": "ai",
                   **{k: "location" for k in settings.LOCATION}, "modules": "modules"}
 _SETTING_INT = set(settings.RANGES)       # how a key is drawn lives in settings (RANGES, CHOICES)
 
@@ -10218,9 +10199,8 @@ def _review_state(con) -> dict:
     last = jobs.view(con.execute("SELECT * FROM jobs WHERE kind='modelreview' ORDER BY created DESC, rowid DESC "
                                  "LIMIT 1").fetchone())
     job = modelreview.pending(con)
-    auto, every, key = settings.get("ai.review_auto", con), settings.get("ai.review_every", con), bool(modelreview.reviewer(con))
-    return {"auto": auto, "every": every, "next": modelreview.next_at(auto, every, time.time()) if key else None,
-            "reviewer": modelreview.reviewer_name(con), "key": key, "last": last,
+    who = modelreview.reviewer_name(con)
+    return {"reviewer": who, "key": bool(who), "last": last,
             "pending": len(job["result"]["changes"]) if job else 0}
 
 
@@ -10241,7 +10221,7 @@ def _models_fold(con, typed=None, error: str = "", price_typed=None, price_error
     # A refused household row comes back with its form (typed) and shows in its table; a refused
     # tier or pull has none and shows at the top of the fold.
     grid = pages.purpose_grid(view, rows, decl, own, custom, unlinked, error if typed else "", typed,
-                              recommend=modelreview.recommended(con, view))
+                              recommend=modelreview.recommended(con))
     return pages.models_fold(t, unlinked, rows, "" if typed else error,
                              open_=bool(price_error or typed or add_error or add_typed or remove_error
                                         or shutdown_error),

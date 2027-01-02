@@ -9,10 +9,14 @@ A job's score is the share of its facts that are right; a function's score is th
 jobs. An answer that cannot be used (no JSON, cut, empty) scores 0 and fails the model. A provider
 that refuses or does not answer says nothing about the model: it stays untested, with the reason.
 
-A result is kept in `model_test` and asked again when the test changes or after FRESH_DAYS, so a
-review pays for new models only. The cheapest are tested first and a review spends at most BUDGET;
-what is left over waits for the next one. Cloud models take every job twice, local ones once: a
-local job takes minutes, and only local models a function is set to or limited to are tested."""
+Cloud models are tested once for every household: the hmmodels repository runs `measure` with its own
+keys and publishes the results in the model feed (modelfeed.py), which `take` writes to `model_test`.
+HMC spends nothing on them. A local model depends on the machine, so the review tests the ones a
+function is set to or limited to here; that result is asked again when the test changes or after
+FRESH_DAYS. A cloud model takes every job twice, a local one once: a local job takes minutes.
+
+hmmodels imports this module from main: EXAM, PASS, REPEATS, FRESH_DAYS, `exam_id`, `_pictures`,
+`measure` and `passed` are its interface."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -28,11 +32,9 @@ from . import models
 
 PASS = 0.95              # the share of facts right a recommended model needs, with no unusable answer
 REPEATS = 2              # times a cloud model does each job
-BUDGET = 2.0             # USD one review may spend on tests, by the catalogue's prices
 FRESH_DAYS = 90          # a provider changes a model under its name: older results are asked again
 PARALLEL = 6             # cloud calls at once
 LOCAL_RESERVE = 15 * 60  # seconds a local model's turn needs left in the job
-THINKING = 700           # output tokens assumed beside the answer, for the estimate before a call
 PICTURES = pathlib.Path(__file__).parent / "modelexam"
 SYSTEM = "Answer with one JSON object and nothing else. Dates are YYYY-MM-DD, numbers are plain JSON numbers. " \
          "Use null for what the source does not say; never guess."
@@ -235,10 +237,12 @@ def init(con) -> None:
 
 
 def results(con, now: float | None = None) -> dict:
-    """{(model, backend, function): row} of the results that still count."""
+    """{(model, backend, function): row} of the results that still count. The feed's count as published:
+    hmmodels decides when to test again, and its test may be newer than this HMC's."""
     cut, exams = (now or time.time()) - FRESH_DAYS * 86400, {p: exam_id(p) for p in EXAM}
     return {(r["model"], r["backend"], r["purpose"]): dict(r)
-            for r in con.execute("SELECT * FROM model_test WHERE at>=?", (cut,)) if exams.get(r["purpose"]) == r["exam"]}
+            for r in con.execute("SELECT * FROM model_test")
+            if r["backend"] in models.CLOUD or r["at"] >= cut and exams.get(r["purpose"]) == r["exam"]}
 
 
 def passed(r: dict) -> bool:
@@ -247,12 +251,6 @@ def passed(r: dict) -> bool:
 
 def _usd(price, tin: float, tout: float) -> float:
     return (price[0] * tin + price[1] * tout) / 1_000_000
-
-
-def estimate(p: str, price) -> float:
-    """USD the test of one function is expected to cost at `price`, before it is run."""
-    return sum(_usd(price, 1200 if pic else len(prompt) / 3, len(json.dumps(want)) / 3 + THINKING)
-               for prompt, want, pic in EXAM[p]) * REPEATS
 
 
 def _job(con, value: dict, key: str | None, case: tuple, pics: dict) -> dict:
@@ -298,41 +296,52 @@ def measure(con, value: dict, key: str | None, p: str, pics: dict) -> dict:
             "tokens_in": round(mean("tin"), 1), "tokens_out": round(mean("tout"), 1), "seconds": round(mean("s"), 2), **spent}
 
 
-def _keep(con, model: str, backend: str, p: str, r: dict) -> None:
+def _keep(con, model: str, backend: str, p: str, exam: str, r: dict, at: int) -> None:
     con.execute("INSERT OR REPLACE INTO model_test(model, backend, purpose, exam, score, jobs, unusable, tokens_in, tokens_out, "
                 "seconds, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (model, backend, p, exam_id(p), r["score"], r["jobs"], r["unusable"], r["tokens_in"], r["tokens_out"], r["seconds"],
-                 int(time.time())))
+                (model, backend, p, exam, r["score"], r["jobs"], r["unusable"], r["tokens_in"], r["tokens_out"], r["seconds"], at))
 
 
-def run(ctx, wanted: list[dict], keys: dict, endpoint: str, first: int = 0, total: int | None = None) -> tuple[dict, float]:
-    """Test what has no result yet. wanted: [{model, backend, function, price}], price None for a local
-    model. Returns ({(model, backend, function): why it was not tested}, USD spent)."""
-    con, have, why, spent, pics = ctx.con, results(ctx.con), {}, 0.0, _pictures()
-    todo = sorted((w for w in wanted if (w["model"], w["backend"], w["function"]) not in have),
-                  key=lambda w: (w["price"] is None, sum(w["price"] or ()), w["model"], w["function"]))
-    dead: dict = {}                                       # a model its provider refused: not asked for the next function
-    for w in todo:
+def take(con, tests: list) -> int:
+    """Replace the cloud results with the feed's `tests`. A row that is not a result is skipped."""
+    rows = []
+    for t in tests:
+        try:
+            r = {k: float(t[k]) for k in ("score", "tokens_in", "tokens_out", "seconds")}
+            r |= {k: int(t[k]) for k in ("jobs", "unusable")}
+            at = int(datetime.datetime.fromisoformat(t["at"]).timestamp())
+            ok = (t["provider"] in models.CLOUD and t["function"] in EXAM and isinstance(t["id"], str)
+                  and 0 <= r["score"] <= 1 and r["jobs"] > 0 and min(r.values()) >= 0)
+            row = (t["id"], t["provider"], t["function"], str(t["test"]), r, at)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if ok:
+            rows.append(row)
+    con.execute(f"DELETE FROM model_test WHERE backend IN ({','.join('?' * len(models.CLOUD))})", tuple(models.CLOUD))
+    for row in rows:
+        _keep(con, *row)
+    return len(rows)
+
+
+def run(ctx, wanted: list[dict], endpoint: str, first: int = 0, total: int | None = None) -> dict:
+    """Test the local models of `wanted` ([{model, backend, function}]) that have no result yet.
+    Returns {(model, backend, function): why it was not tested}."""
+    con, have, why, pics = ctx.con, results(ctx.con), {}, _pictures()
+    dead: dict = {}                                       # a model its engine refused: not asked for the next function
+    for w in sorted(wanted, key=lambda w: (w["model"], w["function"])):
         m, b, p = k = (w["model"], w["backend"], w["function"])
+        if k in have or b in models.CLOUD:
+            continue
         ctx.progress(f"Testing {m}", first, total)
-        if (m, b) in dead:
-            why[k] = dead[m, b]
-            continue
-        if w["price"] is None:
-            if ctx.ends - time.monotonic() < LOCAL_RESERVE:
-                why[k] = "left for the next review: no time"
-                continue
-        elif spent + estimate(p, w["price"]) > BUDGET:
-            why[k] = "left for the next review: test budget used"
-            continue
-        r = measure(con, models._row(b, m, endpoint), keys.get(b), p, pics)
-        if w["price"]:
-            spent += _usd(w["price"], *r["tokens"])
-        if "error" in r:
-            why[k] = dead[m, b] = r["error"]
-            continue
-        _keep(con, m, b, p, r)
-    return why, spent
+        if m in dead:
+            why[k] = dead[m]
+        elif ctx.ends - time.monotonic() < LOCAL_RESERVE:
+            why[k] = "left for the next review: no time"
+        elif "error" in (r := measure(con, models._row(b, m, endpoint), None, p, pics)):
+            why[k] = dead[m] = r["error"]
+        else:
+            _keep(con, m, b, p, exam_id(p), r, int(time.time()))
+    return why
 
 
 def recommend(wanted: list[dict], have: dict, why: dict, local_cost) -> dict:

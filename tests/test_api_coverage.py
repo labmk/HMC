@@ -117,7 +117,6 @@ COVERED = {
     "POST admin/models/ladder": ["GET models/ladder", "PUT models/ladder"],
     "POST admin/models/feed": ["PUT settings/config"],
     "POST admin/models/new": ["POST models/new"],
-    "POST admin/models/review-schedule": ["PUT settings/config"],
     "POST admin/models/shutdowns": ["GET models/shutdowns", "PUT models/shutdowns"],
     "POST admin/models/shutdowns/notice": ["POST models/shutdowns/notice"],
     "GET admin/tasks/{kind}": ["GET tasks/{kind}", "GET jobs/{jid}"],

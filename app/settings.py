@@ -528,11 +528,6 @@ KEYS = {
     # HMC#454 (docs/architecture.md): only a self-signed certificate is HMC's to renew.
     "origin.auto_renew": ("HMC_ORIGIN_AUTO_RENEW", "on", _one_of("off", "on"), "Renew on its own",
                           "A self-signed certificate, 30 days before it expires.", False),
-    # docs/architecture.md: on and monthly by default.
-    "ai.review_auto": ("HMC_AI_REVIEW_AUTO", "on", _one_of("off", "on"), "Review the catalogue on a schedule",
-                       "The household's cloud model proposes; nothing changes until you apply.", False),
-    "ai.review_every": ("HMC_AI_REVIEW_EVERY", "monthly", _one_of("weekly", "monthly", "quarterly"), "Review every",
-                        "At 04:00: Monday, the 1st, or the 1st of a quarter.", False),
     # HMC#512: new models, prices and retirements from the hmmodels file, read daily. Empty: off.
     "ai.model_feed": ("HMC_AI_MODEL_FEED", MODEL_FEED, _feed_url, "Model feed",
                       "The URL of models.json (hm-models/1). Default: the hmmodels repository. Empty: no feed.", True),
@@ -585,10 +580,8 @@ CHOICES = {
     "space.grade": [("S", "S: up to 4 people, 10 000 photos"), ("M", "M: up to 8 people, 50 000 photos"),
                     ("L", "L: up to 12 people, 200 000 photos")],
     "ai.currency": [("EUR", "€ EUR"), ("USD", "$ USD")],
-    "ai.review_auto": [("off", "Off"), ("on", "On")],
     "troubleshoot.mode": [("off", "Off"), ("report", "On")],
     "origin.auto_renew": [("off", "Off"), ("on", "On")],
-    "ai.review_every": [("weekly", "Weekly"), ("monthly", "Monthly"), ("quarterly", "Quarterly")],
     # Presets, not a limit: the validator still takes any size, and a value set some other way
     # is added to the list where it is shown (choices()).
     "space.journal_max": [("256M", "256 MB"), ("500M", "500 MB"), ("1G", "1 GB"), ("2G", "2 GB"), ("4G", "4 GB")],

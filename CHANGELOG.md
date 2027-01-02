@@ -2,6 +2,13 @@
 
 One section per release, newest first; majors 3 and earlier are in the `the archive` repo.
 
+## Model tests shared through the feed (5.05.0)
+
+- Test results of cloud models come with the model feed, tested once for every HMC. A review no longer spends money on tests.
+- A recommendation follows the feed every day, without running a review.
+- A newer version of a model replaces the older one in a recommendation only after it passed the test.
+- The review's schedule is removed. The button stays, for changes to the catalogue and for local models.
+
 ## Tested model recommendations (5.04.0)
 
 - The catalogue review tests the models for each function on invented jobs with known answers and recommends the cheapest that passes.

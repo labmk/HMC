@@ -35,7 +35,7 @@ SETTINGS = {
     "settings/models": ("mdl.title", "", (
         "mdl.tier", "mdl.by_purpose", "mdl.local_only", "mdl.ladder", "mdl.catalogue", "mdl.f.where", "mdl.f.function",
         "mdl.f.app", "mdl.f.sort", "mdl.sd.notice", "mdl.feed.url", "mdl.add.runs_on", "mdl.model", "mdl.add.in",
-        "mdl.add.out", "mdl.rv.schedule", "mdl.rv.every")),
+        "mdl.add.out")),
     "settings/alarms": ("settings.notifications", "", (
         "alarm.telegram", "alarm.token", "alarm.chat", "alarm.often", "set:attention.key_hours", "set:attention.hour_max",
         "set:attention.quiet", "set.quiet_start", "set.quiet_end",

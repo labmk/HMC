@@ -1,11 +1,11 @@
 """The model test (modeltest.py): answers graded by code, a provider's refusal never counted against a
-model, results kept and asked once, the spend capped, and the pick the cheapest that passes."""
+model, the feed's results taken as published, and the pick the cheapest that passes."""
 import json
 import time
 import types
 
 from app import web  # noqa: F401  (first: it imports the modules in the order their cycle needs)
-from app import aigate, db, modeltest as mt
+from app import aigate, db, models, modeltest as mt
 
 CHEAP, DEAR = (0.1, 0.5), (4.0, 20.0)
 
@@ -56,65 +56,78 @@ def _provider(monkeypatch, behave):
     return calls
 
 
-def _want(model, price, p="text.ask"):
-    return {"model": model, "backend": "openai", "function": p, "price": price}
+def _measure(model, p="text.ask"):
+    """As hmmodels calls it: no database, and the provider's key."""
+    return mt.measure(None, models._row("openai", model), "synthetic", p, mt._pictures())
+
+
+def _local(model, p="text.extract"):
+    return {"model": model, "backend": "ollama", "function": p, "price": None}
 
 
 def _run(wanted):
     con = db.connect()
-    ctx = types.SimpleNamespace(con=con, progress=lambda *a: None, ends=time.monotonic() + 3600)
     try:
-        why, spent = mt.run(ctx, wanted, {"openai": "synthetic"}, "")
-        return mt.recommend(wanted, mt.results(con), why, lambda m, s: None), spent
+        ctx = types.SimpleNamespace(con=con, progress=lambda *a: None, ends=time.monotonic() + 3600)
+        why = mt.run(ctx, wanted, "")
+        return mt.recommend(wanted, mt.results(con), why, lambda m, s: None)
     finally:
         con.close()
 
 
-def test_the_pick_is_the_cheapest_that_passes_and_results_are_kept(admin, monkeypatch):
-    calls = _provider(monkeypatch, lambda m, want: '{"answer": 1}' if m == "weak" else "{broken" if m == "broken" else _truth(want))
-    wanted = [_want("good-dear", DEAR), _want("weak", CHEAP), _want("broken", CHEAP), _want("good", (1.0, 5.0))]
-    rec, spent = _run(wanted)
-    f = rec["text.ask"]
-    assert f["pick"]["model"] == "good" and f["stronger"] is None and len(f["tested"]) == 4
-    assert round(f["pick"]["usd"], 2) == 2.0 and f["pick"]["score"] == 1.0          # its own tokens, per 1000 jobs
-    broken = next(r for r in f["tested"] if r["model"] == "broken")
-    assert broken["unusable"] == broken["jobs"] == len(mt.EXAM["text.ask"]) * mt.REPEATS and not broken["passed"]
-    assert 0 < spent < mt.BUDGET
-    n = len(calls)
-    again, spent = _run(wanted)
-    assert len(calls) == n and spent == 0 and again["text.ask"]["pick"]["model"] == "good"
+def test_a_cloud_model_is_measured_without_a_database(monkeypatch):
+    calls = _provider(monkeypatch, lambda m, want: "{broken" if m == "broken" else _truth(want))
+    good, broken, n = _measure("good"), _measure("broken"), len(mt.EXAM["text.ask"]) * mt.REPEATS
+    assert mt.passed(good) and good["score"] == 1.0 and good["jobs"] == n and good["tokens"] == (1000 * n, 200 * n)
+    assert broken["unusable"] == n and not mt.passed(broken) and len(calls) == 2 * n
 
 
-def test_a_refusal_is_no_result_and_costs_one_call(admin, monkeypatch):
+def test_a_refusal_is_no_result_and_costs_one_call(monkeypatch):
     calls = _provider(monkeypatch, lambda m, want: RuntimeError("HTTP 400: usage limit"))
-    rec, spent = _run([_want("shut", CHEAP), _want("shut", CHEAP, "text.label")])
-    assert len(calls) == 1 and spent == 0
-    for p in ("text.ask", "text.label"):
-        assert rec[p]["pick"] is None and rec[p]["tested"] == [] and rec[p]["untested"][0]["why"] == "HTTP 400: usage limit"
+    assert _measure("shut") == {"error": "HTTP 400: usage limit", "tokens": (0, 0)} and len(calls) == 1
+
+
+def test_the_pick_is_the_cheapest_that_passes():
+    row = {"jobs": 8, "unusable": 0, "tokens_in": 1000, "tokens_out": 200, "seconds": 2.0, "at": 0}
+    wanted = [{"model": m, "backend": "openai", "function": "text.ask", "price": p}
+              for m, p in (("dear", DEAR), ("weak", CHEAP), ("broken", CHEAP), ("good", (1.0, 5.0)))]
+    have = {(m, "openai", "text.ask"): {**row, "score": s, "unusable": u}
+            for m, s, u in (("dear", 1.0, 0), ("weak", 0.5, 0), ("broken", 1.0, 1), ("good", 0.97, 0))}
+    f = mt.recommend(wanted, have, {}, None)["text.ask"]
+    assert (f["pick"]["model"], f["stronger"]["model"]) == ("good", "dear") and round(f["pick"]["usd"], 2) == 2.0
 
 
 def test_a_local_model_that_runs_out_of_time_fails_the_job(admin, monkeypatch):
     monkeypatch.setattr(aigate, "_engine", lambda *a: (None, "timed out", aigate.TIMEOUT * 1000, 0))
-    rec, _ = _run([{"model": "slow:30b", "backend": "ollama", "function": "text.extract", "price": None}])
+    rec = _run([_local("slow:30b")])
     got = rec["text.extract"]["tested"][0]
     assert got["unusable"] == len(mt.EXAM["text.extract"]) and not got["passed"] and rec["text.extract"]["untested"] == []
 
 
-def test_the_budget_keeps_the_cheapest_and_leaves_the_rest(admin, monkeypatch):
-    _provider(monkeypatch, lambda m, want: _truth(want))
-    monkeypatch.setattr(mt, "BUDGET", mt.estimate("text.ask", DEAR) * 0.9)
-    f = _run([_want("dear", DEAR), _want("cheap", CHEAP)])[0]["text.ask"]
-    assert [r["model"] for r in f["tested"]] == ["cheap"]
-    assert f["untested"] == [{"model": "dear", "backend": "openai", "why": "left for the next review: test budget used"}]
-
-
-def test_an_old_result_or_one_of_another_test_does_not_count(admin, monkeypatch):
-    _provider(monkeypatch, lambda m, want: _truth(want))
-    _run([_want("m", CHEAP)])
+def test_a_review_calls_no_cloud_model_and_a_stale_local_result_does_not_count(admin, monkeypatch):
+    asked = []
+    monkeypatch.setattr(aigate, "_engine", lambda *a: asked.append(a[4]["model"]) or (None, "timed out", aigate.TIMEOUT * 1000, 0))
+    _run([_local("here:1b", "text.ask"), {"model": "gpt-x", "backend": "openai", "function": "text.ask", "price": CHEAP}])
+    assert set(asked) == {"here:1b"}
     con = db.connect()
     try:
         assert len(mt.results(con)) == 1 and mt.results(con, time.time() + (mt.FRESH_DAYS + 1) * 86400) == {}
         con.execute("UPDATE model_test SET exam='another'")
         assert mt.results(con) == {}
+    finally:
+        con.close()
+
+
+def test_the_feeds_results_replace_the_cloud_ones_and_keep_the_local(admin):
+    row = {"provider": "openai", "id": "gpt-x", "function": "text.ask", "test": "newer", "score": 1.0, "jobs": 12, "unusable": 0,
+           "tokens_in": 300.5, "tokens_out": 20, "seconds": 1.2, "at": "2026-01-01"}
+    con = db.connect()
+    try:
+        mt._keep(con, "here:1b", "ollama", "text.ask", mt.exam_id("text.ask"), {**row, "score": 0.5}, int(time.time()))
+        assert mt.take(con, [row, {**row, "id": "gpt-y"}]) == 2
+        bad = [{**row, "provider": "ollama"}, {**row, "function": "ocr"}, {**row, "score": 7}, {**row, "at": "soon"}, {"id": "x"}, 3]
+        assert mt.take(con, [row, *bad]) == 1
+        # another test and an old date: hmmodels decides when to ask again
+        assert set(mt.results(con)) == {("here:1b", "ollama", "text.ask"), ("gpt-x", "openai", "text.ask")}
     finally:
         con.close()
